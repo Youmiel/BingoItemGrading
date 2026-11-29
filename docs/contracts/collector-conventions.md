@@ -15,15 +15,15 @@
 | 维度 ID | 命名空间形式 |
 | 群系 ID | 命名空间形式，且与 `biome-histogram` 同口径（地表群系） |
 | 方块 ID | 命名空间形式，不带 `item:` 前缀 |
-| 结构标识 | 同时给 `set`（结构集合）与 `structureIds`（变体），下游按 `set` 聚合、按 `structureId` 认变体 |
+| 结构标识 | 同时给 `set`（结构集合）与 `structureIds`（变体），下游按 `set` 聚合、按 `structureId` 认变体。**读不到结构集合表时 `set` 必须为 `null`**（不得用结构 id 顶替），并给 `setKnown: false` |
 | 浮点 | 保留原值，不要在采集侧四舍五入 |
 
-`schemaVersion: 2` 的完整形状：
+`schemaVersion: 3` 的完整形状（与 2 的差异见下）：
 
 ```json
 {
-  "analyzer": "ore-exposure",
-  "schemaVersion": 2,
+  "analyzer": "structure-spacing",
+  "schemaVersion": 3,
   "generatedAt": "2026-11-06T05:42:38.163Z",
   "target": { … },
   "range": { … },
@@ -34,6 +34,11 @@
   "result": { "minecraft:overworld": { … } }
 }
 ```
+
+v3 相对 v2 只改了**结构行**的形状：`set` 从 `string` 放宽为 `string | null`，并新增
+`setKnown: boolean`。原因是结构集合表来自运行时探测（jar → datagen → 存档数据包），
+读不到时旧实现把结构 id 塞进 `set`，下游按集合名聚合会「命中一个不是集合的东西」。
+现在留 `null` + `setKnown: false`，让下游自己决定映射。其余分析器的 `result` 形状不变。
 
 ---
 

@@ -38,14 +38,14 @@ from pathlib import Path
 ORE_STATS_INDEX = "ore-stats.json"
 ORE_STATS_PATTERN = "ore-stats.*.json"
 
-# 与本项目其它导入器一致：只认 schemaVersion 2。
-SUPPORTED_SCHEMA = 2
+# 与本项目其它导入器一致：接受 schemaVersion 2 与 3（3 只改了结构分析器的行形状）。
+SUPPORTED_SCHEMA = (2, 3)
 
 
 def _validate(doc: dict, path: Path) -> None:
     """校验单个 ore-stats 文件。失败抛 `ValueError`，由调用方转成自己的错误类型。"""
     version = doc.get("schemaVersion")
-    if version != SUPPORTED_SCHEMA:
+    if version not in SUPPORTED_SCHEMA:
         raise ValueError(f"{path} 的 schemaVersion={version!r}，只认 {SUPPORTED_SCHEMA}")
     if doc.get("ok") is False:
         raise ValueError(f"{path} 标记 ok=false，该分析器运行失败")

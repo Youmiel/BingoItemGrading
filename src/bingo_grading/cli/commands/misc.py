@@ -13,6 +13,7 @@ from ...sources import graph as graph_module
 from ...sources import index as source_index
 from ...sources.actions import default_index
 from ...sources.knowledge import KnowledgeError, load_routes, load_structure_maps, probabilities_table
+from ...sources.structure_audit import audit as audit_structures
 from ...stats import store as stats_store
 from ...stats.model import StatError
 from ...stats.resolver import StatQuery, StatResolver
@@ -98,6 +99,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         checks.append(("upstream", False, str(exc)))
 
     snapshot = stats_path(args.pack, args.stats)
+    # 结构集合对账要用到 store；读失败时留 None，后面的检查自己跳过。
+    store = None
     try:
         store = stats_store.load(snapshot)
         packs = ", ".join(sorted(store.pack_versions()))
@@ -107,6 +110,27 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             checks.append(("stats-parents", False, f"{len(parents)} 条 parent_scope 悬空"))
         else:
             checks.append(("stats-parents", True, "回退链完整"))
+        # 采集侧读不到结构集合表时会把集合名换成结构 id，schema 不变。
+        # 那种行在这里可见；不拦的话集合级查询会全部落空、行程成本静默归零。
+        # `source=feature`（沙漠水井）不在结构集合表里，`setKnown` 恒为 false，
+        # 是设计如此，不算失配。
+        unknown = [
+            row.subject
+            for row in store.of_type("structure_density")
+            if row.value.get("set_known") is False
+            and row.value.get("source") != "feature"
+        ]
+        if unknown:
+            sample = "、".join(sorted(unknown)[:5])
+            checks.append(
+                (
+                    "stats-sets",
+                    False,
+                    f"{len(unknown)} 个结构集合未被采集侧识别（subject 实为结构 id）：{sample}",
+                )
+            )
+        else:
+            checks.append(("stats-sets", True, "结构集合标识均由采集侧确认"))
     except StatError as exc:
         checks.append(("stats", False, str(exc)))
 
@@ -172,12 +196,24 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     try:
         structures = load_structure_maps(Path(args.knowledge) / "structure_sets.toml")
+    except KnowledgeError as exc:
+        checks.append(("structures", False, str(exc)))
+    else:
         sets = {set_id for _, set_id in structures.loot_prefixes}
         checks.append(
             ("structures", True, f"{len(structures.loot_prefixes)} 条前缀 → {len(sets)} 个结构集合")
         )
-    except KnowledgeError as exc:
-        checks.append(("structures", False, str(exc)))
+        # 升级后上游多测到一个结构集合时，数据会自动进 `data/stats/`，但
+        # `[loot_prefixes]` / `[structure_members]` 仍要人工补，漏了只静默降级
+        # （整条来源缺席、跑一趟路线消失）。这里把降级变成可枚举的差集。
+        if store is not None:
+            report = audit_structures(store, structures)
+            if report.clean:
+                checks.append(
+                    ("structure-sets", True, f"{len(structures.members)} 个集合与统计一一对应")
+                )
+            else:
+                checks.append(("structure-sets", False, "；".join(report.problems())))
 
     # 动作图的前置完整性：前置指向一个不存在的物品时，分层会把它判成 `no_rule`
     # 并静默丢弃——那类 bug（工具名拼错、上游新增需求未接）只能在构建时记账。

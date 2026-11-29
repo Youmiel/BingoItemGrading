@@ -65,7 +65,7 @@
 |---|---|
 | `src/bingo_grading/gamedata.py::PROBABILITY_ROWS` | 8 条路线概率（原 `probabilities.toml` 已并入） |
 | `data/knowledge/routes.toml` | 地下方块、地下结构前缀、维度关键词的分类清单 |
-| `data/knowledge/structure_sets.toml` | 25 条战利品前缀 → 17 个结构集合 |
+| `data/knowledge/structure_sets.toml` | 31 条战利品前缀 + 22 条模板前缀 → 22 个结构集合；`[structure_members]` 把集合拆到变体。升版本时的补登记清单见 [`structure-registration.md`](../data/structure-registration.md) |
 
 ### 代码内常量（按流程层找入口）
 

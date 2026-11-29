@@ -34,7 +34,7 @@
 | `ore_exposure` | `air_exposed` `water_exposed` `buried` `per_chunk_density` `air_exposed_share` | `by_section` `family` |
 | `block_exposure` | `per_chunk_density` `sky_air_share` `cave_air_share` `water_share` `buried_share` | `air_exposed_share` `cave_share_of_air` `both_air_share` `unknown_share` `sample_blocks` `reliable` |
 | `section_fill` | `sections` | `chunks` |
-| `structure_density` | `expected_nearest_distance` | `spacing` `separation` `biome_conditions` `structure_set` `structure_ids` `observations` `median_nearest_distance` `mean_size` `density_per_1000_chunks` |
+| `structure_density` | `expected_nearest_distance` | `spacing` `separation` `biome_conditions` `structure_set` `structure_ids` `observations` `median_nearest_distance` `mean_size` `density_per_1000_chunks` `source` `set_known` |
 | `mob_density` | `per_chunk` | `chunks_per` `groups_per_chunk` `avg_group_size` `avg_y` `category` |
 | `spawn_distribution` | `biome_weights` | `underground_biome_weights` `water_share` |
 | `biome_patch` | `patch_density` `mean_area` `area_variance` `area_fraction` `vertical_condition_prob` | `patches` `median_area` `max_area` `edge_touch` `neighbors` `autocorr_tier` `reliable` |
@@ -46,6 +46,10 @@
 空间测量类额外允许 `variant_breakdown` 与 `between_variant_variance`，变体细分留到诊断报警后再填。
 
 `structure_density` 只强制要求 `expected_nearest_distance`：间距与间隔是它的上游输入，测量样本不足时才由间距推导，推导行 `derived_from` 记 `configured.spacingChunks`、`confidence` 降为 `low`。它同时承载「离散散布特征」——地表岩浆湖按此类型导入，`structure_set` 填 `minecraft:surface_lava_lake`。
+
+**它的 `confidence` 按观测实例数分级**（30 / 10 两档），不按扫描区块数。后者是维度级分母（几十万），任何集合都会判成 `high`，于是「沙漠水井只测到 2 处」与「村庄 359 处」拿同一个标签，标签等于没有信息。10 的下界对齐上游 `MIN_QUANTILE_SAMPLES`：不足 10 个最近邻样本时采集侧不给分位数，均值本身也只是几个点的平均。
+
+`source` 区分两类测量对象：缺省是 jigsaw 结构集合（`worldgen/structure_set` 定义的），`feature` 是散布特征（沙漠水井、地表岩浆湖）——后者没有 `spacing`，样本不足时**没有兜底**，只能靠实测。与之配套的 `set_known` 只在**为 false 时写出**：表示采集侧在结构集合表里没找到该集合，`subject` 其实是结构 id（`minecraft:village_plains` 而非 `minecraft:villages`），此时集合级查询会整条落空。`bg doctor` 的 `stats-sets` 检查非空即失败。
 
 `biome_patch.vertical_condition_prob` 的含义固定为**该群系真正开放、可走过去的地表比例**（地表方块上方为空气且非水）。它不是「资源在垂直方向的出现概率」——后者由 `ore_density` 按群系给出。
 
@@ -121,7 +125,9 @@
 - `data/stats/<pack_version>/meta.json`：布局版本、地形包版本与去重后的 `note` / `derived_from` / `provenance` 表（行内只存下标 `m`）。
 - `data/stats/<pack_version>/target.json`：溯源——Minecraft 版本、种子与 `seedMode`、地形包 ID 与内容哈希、`serverJarSha256`、扫描范围。这是「这批统计属于哪个地形包」的唯一凭据。
 
-只接受采集侧 `schemaVersion: 2`（`result` 按维度嵌套、按维度分文件）。v1 的扁平 `result` 已丢维度信息，遇到直接报错要求重跑，不做双形态兼容。
+只接受采集侧 `schemaVersion` 2 与 3（`result` 按维度嵌套、按维度分文件）。v1 的扁平 `result` 已丢维度信息，遇到直接报错要求重跑，不做双形态兼容。
+
+v3 只改了结构行的形状：`set` 可为 `null`（读不到结构集合表时**不再**回退成结构 id），并新增 `setKnown`。导入侧两种形态都处理：`set` 非字符串时用 `structureIds[0]` 兜底、`set_known=False` 进缺口（整行不丢）。
 
 默认导入产物里出现的**全部维度**（`--dimension` 可限定一个）。
 

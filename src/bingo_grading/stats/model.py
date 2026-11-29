@@ -88,6 +88,11 @@ STAT_VALUE_SCHEMA: dict[str, dict[str, tuple[str, ...]]] = {
             # `structure`（有 structure start）/ `feature`（placed feature，如沙漠水井）
             "source",
             "derived",
+            # 采集侧是否在结构集合表里找到了 `subject` 这个集合。
+            # 为 false 时 subject 其实是**结构 id**（采集侧按 id 归组），
+            # 集合级的查询（`nearest_distance('minecraft:villages')`）会全部落空，
+            # 行程成本静默归零。只在 false 时写，缺省视为已知。
+            "set_known",
             "variant_breakdown",
             "between_variant_variance",
         ),

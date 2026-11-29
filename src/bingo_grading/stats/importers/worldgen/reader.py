@@ -22,7 +22,7 @@ def read_target(run_dir: Path) -> Target:
     if not summary.exists():
         raise ImportError_(f"{run_dir} 缺 summary.json")
     doc = json.loads(summary.read_text(encoding="utf-8"))
-    if doc.get("schemaVersion") != SUPPORTED_SCHEMA:
+    if doc.get("schemaVersion") not in SUPPORTED_SCHEMA:
         raise ImportError_(
             f"{summary} 的 schemaVersion={doc.get('schemaVersion')!r}，只认 {SUPPORTED_SCHEMA}"
         )

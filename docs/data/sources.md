@@ -99,6 +99,8 @@
 
 模板路径 → 结构集合的映射在 `data/knowledge/structure_sets.toml` 的 `[template_prefixes]`，与箱子表的 `[loot_prefixes]` 分开：前者对齐「方块被哪个结构放置」，后者对齐「箱子表属于哪个结构」。
 
+两张表都是人工维护的。升版本后上游会多测出新结构，数据自动进 `data/stats/`，但映射要补——漏了会静默降级（来源整条缺席、跑一趟路线消失）。补登记清单与 `bg doctor` 怎么用，见 [`structure-registration.md`](structure-registration.md)。
+
 `branch_mine` 是保留值，当前不产生：它描述玩家拿到工具后主动开展的挖掘策略，没有对应的来源判定规则。
 
 ## 合成展开

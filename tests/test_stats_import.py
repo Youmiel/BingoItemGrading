@@ -554,6 +554,183 @@ def test_structure_derives_distance_from_spacing_when_unmeasured(run: Path) -> N
     assert "configured.spacingChunks" in mansion.derived_from
 
 
+def test_unknown_structure_set_is_marked(tmp_path: Path) -> None:
+    """采集侧读不到结构集合表时，`set` 会退化成结构 id（schema 不变）。
+
+    导入侧必须显式标记，否则集合级查询（`nearest_distance('minecraft:villages')`）
+    整条落空、行程成本静默归零，而产物看起来一切正常。
+    """
+    path = tmp_path / "2026-01-01T00-00-00-000Z"
+    path.mkdir()
+    write_summary(path)
+    write(
+        path,
+        "structure-spacing.json",
+        {
+            DIM: {
+                "chunks": 4000,
+                "structureStarts": 3,
+                "groups": [
+                    {
+                        "set": "minecraft:village_plains",
+                        "dimension": DIM,
+                        "count": 3,
+                        "setKnown": False,
+                        "structureIds": ["minecraft:village_plains"],
+                        "meanNNBlocks": 300.0,
+                        "meanNNChunks": 18.75,
+                        "medianNNBlocks": 280.0,
+                        "trimmed": None,
+                        "configured": {"spacingChunks": 34, "separationChunks": 8},
+                    }
+                ],
+            }
+        },
+    )
+    result = worldgen.import_run(path, PACK)
+    [row] = rows_of(result, "structure_density")
+    assert row.subject == "minecraft:village_plains"
+    assert row.value["set_known"] is False
+    assert row.confidence == "low"
+    assert result.gaps["unknown_structure_sets"] == ["minecraft:village_plains"]
+
+
+def test_feature_rows_are_not_flagged_unknown(tmp_path: Path) -> None:
+    """`source=feature`（沙漠水井）的 `setKnown` 恒为 false，是设计如此。"""
+    path = tmp_path / "2026-01-01T00-00-00-000Z"
+    path.mkdir()
+    write_summary(path)
+    write(
+        path,
+        "structure-spacing.json",
+        {
+            DIM: {
+                "chunks": 4000,
+                "structureStarts": 2,
+                "groups": [
+                    {
+                        "set": "minecraft:desert_wells",
+                        "dimension": DIM,
+                        "count": 2,
+                        "setKnown": False,
+                        "structureIds": ["minecraft:desert_well"],
+                        "meanNNBlocks": 400.0,
+                        "meanNNChunks": 25.0,
+                        "medianNNBlocks": 380.0,
+                        "trimmed": None,
+                        "configured": None,
+                        "source": "feature",
+                    }
+                ],
+            }
+        },
+    )
+    result = worldgen.import_run(path, PACK)
+    [row] = rows_of(result, "structure_density")
+    assert row.value["source"] == "feature"
+    assert "set_known" not in row.value
+    assert not result.gaps.get("unknown_structure_sets")
+
+
+def test_null_set_falls_back_to_variant(tmp_path: Path) -> None:
+    """上游读不到集合表时 `set` 为 null（新形态，旧版给结构 id）。
+
+    整行丢掉更糟：数据本身有效，成本链路用变体名仍能查到。用 `structureIds[0]`
+    兜底并标 `set_known=False`，doctor 会报出来。
+    """
+    path = tmp_path / "2026-01-01T00-00-00-000Z"
+    path.mkdir()
+    write_summary(path)
+    write(
+        path,
+        "structure-spacing.json",
+        {
+            DIM: {
+                "chunks": 4000,
+                "structureStarts": 12,
+                "groups": [
+                    {
+                        "set": None,
+                        "dimension": DIM,
+                        "count": 12,
+                        "setKnown": False,
+                        "structureIds": ["minecraft:trial_chambers"],
+                        "meanNNBlocks": 250.0,
+                        "meanNNChunks": 15.63,
+                        "medianNNBlocks": 240.0,
+                        "trimmed": None,
+                        "configured": {"spacingChunks": 34, "separationChunks": 12},
+                    }
+                ],
+            }
+        },
+    )
+    result = worldgen.import_run(path, PACK)
+    [row] = rows_of(result, "structure_density")
+    assert row.subject == "minecraft:trial_chambers"
+    assert row.value["expected_nearest_distance"] == 250.0
+    assert row.value["set_known"] is False
+    assert result.gaps["unknown_structure_sets"] == ["minecraft:trial_chambers"]
+
+
+def test_null_set_without_ids_is_reported_as_gap(tmp_path: Path) -> None:
+    """既没有集合名也没有变体名：只能记缺口，不能编一个 subject。"""
+    path = tmp_path / "2026-01-01T00-00-00-000Z"
+    path.mkdir()
+    write_summary(path)
+    write(
+        path,
+        "structure-spacing.json",
+        {
+            DIM: {
+                "chunks": 4000,
+                "structureStarts": 1,
+                "groups": [
+                    {
+                        "set": None,
+                        "dimension": DIM,
+                        "count": 1,
+                        "setKnown": False,
+                        "structureIds": [],
+                        "meanNNBlocks": None,
+                        "meanNNChunks": None,
+                        "medianNNBlocks": None,
+                        "trimmed": None,
+                        "configured": None,
+                    }
+                ],
+            }
+        },
+    )
+    result = worldgen.import_run(path, PACK)
+    assert not rows_of(result, "structure_density")
+    assert any("结构集合缺失" in item for item in result.gaps["unmapped_provenance"])
+
+
+def test_known_structure_set_omits_set_known(run: Path) -> None:
+    """已知集合不写 `set_known`，保持既有产物形状不变。"""
+    result = worldgen.import_run(run, PACK)
+    rows = {row.subject: row for row in rows_of(result, "structure_density")}
+    assert "set_known" not in rows["minecraft:villages"].value
+    assert not result.gaps.get("unknown_structure_sets")
+
+
+def test_structure_confidence_uses_observation_count(run: Path) -> None:
+    """置信度按观测实例数分级，不按扫描区块数。
+
+    扫描区块（fixture 4000）必然过 `high` 门槛，那样「只测到 1 处」与
+    「测到 359 处」同标签，标签就没有信息了。
+    """
+    result = worldgen.import_run(run, PACK)
+    rows = {row.subject: row for row in rows_of(result, "structure_density")}
+    # villages 20 处 ≥ 10 → medium
+    assert rows["minecraft:villages"].confidence == "medium"
+    # strongholds 6 处 < 10 → low（采集侧此时也不给分位数）
+    assert rows["minecraft:strongholds"].confidence == "low"
+    # 样本量写进 sample_size，与置信度同源
+    assert rows["minecraft:strongholds"].sample_size == 6
+
+
 def test_biome_weights_normalised_to_fraction(run: Path) -> None:
     result = worldgen.import_run(run, PACK)
     [row] = rows_of(result, "spawn_distribution")
@@ -640,6 +817,46 @@ def test_v1_schema_is_rejected(run: Path) -> None:
     write(run, "entity-census.json", {"byType": {}}, schema=1)
     with pytest.raises(worldgen.ImportError_, match="schemaVersion"):
         worldgen.import_run(run, PACK)
+
+
+def test_schema_3_is_accepted(tmp_path: Path) -> None:
+    """v3 只放宽 `set` 并加 `setKnown`，其余形状与 v2 相同，必须能读。
+
+    这是跨仓库契约：旧快照（v2）不重跑采集，新采集（v3）也要能直接导入。
+    """
+    path = tmp_path / "2026-01-01T00-00-00-000Z"
+    path.mkdir()
+    write_summary(path, schema=3)
+    write(
+        path,
+        "structure-spacing.json",
+        {
+            DIM: {
+                "chunks": 4000,
+                "structureStarts": 20,
+                "groups": [
+                    {
+                        "set": "minecraft:villages",
+                        "dimension": DIM,
+                        "count": 20,
+                        "setKnown": True,
+                        "structureIds": ["minecraft:village_plains"],
+                        "meanNNBlocks": 288.3,
+                        "meanNNChunks": 18.02,
+                        "medianNNBlocks": 260.0,
+                        "trimmed": None,
+                        "configured": {"spacingChunks": 34, "separationChunks": 8},
+                    }
+                ],
+            }
+        },
+        schema=3,
+    )
+    result = worldgen.import_run(path, PACK)
+    [row] = rows_of(result, "structure_density")
+    assert row.subject == "minecraft:villages"
+    assert row.value["expected_nearest_distance"] == 288.3
+    assert "set_known" not in row.value
 
 
 def test_missing_directory_raises(tmp_path: Path) -> None:

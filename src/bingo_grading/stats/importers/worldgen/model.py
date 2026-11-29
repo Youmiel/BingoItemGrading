@@ -59,8 +59,14 @@ CONFIDENCE_THRESHOLDS = ((2000, "high"), (300, "medium"))
 
 
 
-# v1 的扁平 `result` 无法安全导入。
-SUPPORTED_SCHEMA = 2
+# 支持的产物形状版本。
+#
+# - 2：`result` 按维度嵌套（v1 的扁平形态丢维度信息，无法安全导入）。
+# - 3：`structure-spacing` / `structure-interior` 的 `set` 可为 `null`
+#   （读不到结构集合表时不再回退成结构 id），并新增 `setKnown`。
+#   导入侧已兼容两种形态（null 时用 `structureIds[0]` 兜底并记缺口）。
+# 两者都接受：旧快照（`data/stats/` 里的历史运行）不需要重跑采集。
+SUPPORTED_SCHEMA = (2, 3)
 
 
 
@@ -194,7 +200,7 @@ def _read(run_dir: Path, name: str) -> dict | None:
         raise ImportError_(f"{path} 顶层不是对象")
 
     version = doc.get("schemaVersion")
-    if version != SUPPORTED_SCHEMA:
+    if version not in SUPPORTED_SCHEMA:
         raise ImportError_(
             f"{path} 的 schemaVersion={version!r}，本程序只认 {SUPPORTED_SCHEMA}。"
             "旧形态的 result 是扁平结构、维度信息丢失，无法安全导入；"

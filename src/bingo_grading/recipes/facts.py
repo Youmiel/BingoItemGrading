@@ -1,7 +1,7 @@
 """上游配方事实（RecipeAnalysis 的 `facts/recipe.jsonl`）→ 下游需要的折算视图。
 
-**结构解释全在共享层**：`payload → RecipeIR` 由 `mcshared.recipe_ir` 完成，
-槽位识别由 `mcshared.recipe_slots` 完成（按形状递归找 `{items,tags}`，天然覆盖
+**结构解释全在共享层**：`payload → RecipeIR` 由 `datapack_canon.pack.recipe.ir` 完成，
+槽位识别由 `datapack_canon.pack.recipe.slots` 完成（按形状递归找 `{items,tags}`，天然覆盖
 `extra` 里的具名槽位）。本模块只把 IR 翻译成「产出 / 用量 / 设备」，不自己
 解释 payload 的形状——这是「解析不可再漏」的分工。
 
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from mcshared.recipe_ir import RecipeIR
+from datapack_canon.pack.recipe.ir import RecipeIR
 
 from bingo_grading.tags import TagSet, load as load_tags
 

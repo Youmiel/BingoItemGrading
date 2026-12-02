@@ -25,6 +25,10 @@ Minecraft Bingo 地形包物品固有难度评分。给定一个地形包的可�
 ```bash
 python -m venv .venv
 .venv\Scripts\activate            # 非 Windows：source .venv/bin/activate
+
+# 数据包语法层，两个分析项目共用
+git clone https://github.com/Youmiel/DatapackCanon.git
+pip install -e DatapackCanon
 pip install -e ".[dev]"
 ```
 
@@ -91,12 +95,10 @@ bg config --pack 26.3            # 上游两项目录 + 本仓库固定目录的
 
 **overlay 判定与逐层覆盖由 RecipeAnalysis 完成**，产物是 `inputs/<pack>/datapack-merged/`；本项目**整包同步**它的 `data/`（不挑文件、不按类型过滤），用的时候从里面取 `minecraft/loot_table`。不保留地形包原件，也不重复实现合并语义。详见 ADR 0029。
 
-**战利品表的解析与 RecipeAnalysis 共用** `src/mcshared/`（语法归一：两种方言、条件/函数、条目树）。
-上游客仓库通过 junction 以 `ra.mcshared` 引用同一份代码。语义与概率不共用：上游按存在性求解，本侧才计算数量。详见 ADR 0026、ADR 0027。
+**战利品表的解析与 RecipeAnalysis 共用**独立的 `datapack_canon` 包（语法归一：两种方言、条件/函数、条目树）。
+两个项目各自以可编辑方式安装它，代码物理只有一份。语义与概率不共用：上游按存在性求解，本侧才计算数量。详见 ADR 0026、ADR 0027。
 
-配方的 IR（`recipe_slots.py` / `recipe_ir.py`）是**同构副本**：原始实现在 RA 的
-`src/ra/ir/` 下，本仓库 `src/mcshared/` 里放接口与行为一致的一份，改动两边同步；
-后续抽成独立包后再取消同步。
+配方的类型化表示（`RecipeIR`）同样来自 `datapack_canon`，本仓库不再保留同构副本。
 
 克隆后按顺序重建 `data/`（约 21 MB，需要 `config.yml` 指的两个上游项目在场）：
 
@@ -155,8 +157,7 @@ strategies/ ──（未实现）──→ path_node / edge
 | `src/bingo_grading/stats/` | 统计模型、快照读写、查询解析、失效索引、外部产物导入 |
 | `src/bingo_grading/sources/` | 上游产物读取、来源类别判定、前置闭包、路线判定 |
 | `src/bingo_grading/recipes/` | 配方链展开到非合成来源 |
-| `src/bingo_grading/loot/` | 战利品表分层加载与期望计算（语法层在 `src/mcshared/`） |
-| `src/mcshared/` | 与 RecipeAnalysis 共用的数据包解析层，物理只有一份 |
+| `src/bingo_grading/loot/` | 战利品表分层加载与期望计算（语法层在 `datapack_canon` 包） |
 | `src/bingo_grading/slots/` | 槽位聚合与覆盖率报告 |
 | `docs/` | 契约、数据口径、模型与架构文档，分类见 `docs/README.md` |
 | `tools/` | 一次性脚本，不作运行入口 |

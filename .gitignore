@@ -15,7 +15,3 @@ __pycache__/
 # `upstream/` 由 `bg data sync` 重建，`stats/` 由 `bg data ingest` 与 `bg data loot` 重建。
 /data/upstream/
 /data/stats/
-
-# 共用解析层的 junction 挂载点：物理副本在 RecipeAnalysis 侧各有一份，
-# 这里不重复提交。
-src/*/mcshared/

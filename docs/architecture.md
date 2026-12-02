@@ -87,7 +87,7 @@ flowchart TB
         MF["mining_facts.py<br/>硬度 · 破坏秒数 · 工具前置"]
         CF["copper_facts.py<br/>自然氧化链"]
         U["units.py<br/>TU · 时间档位 · 评分"]
-        MC["mcshared/*<br/>共享语法层<br/>jsonio · loot · snbt · recipe_ir · scc"]
+        MC["datapack_canon 包<br/>共享语法层<br/>pack.loot · pack.recipe · pack.trade · pack.template · nbt · util"]
     end
 
     B2 ==>|"统计快照 · 来源索引 · 配方事实"| B3
@@ -113,7 +113,7 @@ flowchart TB
 - 阶段④内部：`plan/actions` 是底层类型，`tiers`、`supply`、`requires` 建立在它之上，`solve` 汇总三者。
 - 阶段⑤：`grade` 与 `observe` 读 `actions.jsonl`，对目标取子图后调 `plan/solve`；`bg plan` 是唯一现场拼图的命令，走 `case/registry.builder_for()`。例外是 `grade --all` 与「超过 `JOINT_THRESHOLD` 件的清单」：这两条走整图求一次曲线再逐件取价（逐件子图 1.5 秒 × 1413 件 ≈ 35 分钟，整图一次约 6 秒）。整次口径的成本不在这份曲线缓存里——曲线只是叶子价，取整次成本仍逐件递归。
 - 跨阶段的节点级依赖不画箭头。图上只保留三条主干（②到③、③到④、④到⑤）与③到⑤的读盘旁路；其余关系见各阶段的文字说明：②到⑤是 `bg stat` 的回退查询与 `bg plan` 的现场拼图，④到⑤是子图求解。
-- 横切层不产出阶段产物：`paths` 提供目录，`mcshared` 还原语法，`units` 给 TU 与评分，`gamedata` 是游戏数据的唯一入口。
+- 横切层不产出阶段产物：`paths` 提供目录，`datapack_canon` 还原语法，`units` 给 TU 与评分，`gamedata` 是游戏数据的唯一入口。
 
 ## 产物与命令
 

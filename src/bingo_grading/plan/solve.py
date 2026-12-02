@@ -41,7 +41,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Sequence
 
-from mcshared.scc import strongly_connected
+from datapack_canon.util.graph import strongly_connected
 
 from .actions import Action, ActionSet
 from .requires import (

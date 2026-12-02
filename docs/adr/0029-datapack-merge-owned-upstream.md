@@ -42,7 +42,7 @@
 ## 迁移验证
 
 - 迁移前后各重建一次 `loot_expectation`：行数 1641 → 1641，主键集合完全一致，`value` / `sample_size` / `confidence` **零差异**；只有 `provenance` 从 `loot:loot_table+<pack>+26_3_loot` 变为 `loot:loot_table`（不再有叠加层）。
-- 用 `mcshared` 分别加载「RA 合并结果」与「原版 + 地形包层」，1447 张表里只有 `enderman`、`piglin_bartering` 两张不同——正是被覆盖的两张。逐字段比对后确认是**形态差**而非语义差：RA 输出用 `functions` 键（已归一方言）而包文件用 `modifier`；RA 显式写 `bonus_rolls: 0.0` 而包文件缺该键（归一为 `None`）。`bonus_rolls` 全项目没有任何消费方，不影响计算。
+- 用 `datapack_canon.pack.loot` 分别加载「RA 合并结果」与「原版 + 地形包层」，1447 张表里只有 `enderman`、`piglin_bartering` 两张不同——正是被覆盖的两张。逐字段比对后确认是**形态差**而非语义差：RA 输出用 `functions` 键（已归一方言）而包文件用 `modifier`；RA 显式写 `bonus_rolls: 0.0` 而包文件缺该键（归一为 `None`）。`bonus_rolls` 全项目没有任何消费方，不影响计算。
 
 ## 代价
 

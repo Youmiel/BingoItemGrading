@@ -17,7 +17,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from mcshared.loot import Table, normalize_table
+from datapack_canon.pack.loot import Table, normalize_table
 
 LOOT_DIR = "loot_table"
 LOOT_DIRS = (LOOT_DIR, "loot_tables")
@@ -31,7 +31,7 @@ class LootTableError(ValueError):
 class LootTableSet:
     """按 ID 索引的战利品表集合。`tables` 的键是 `minecraft:chests/simple_dungeon`。
 
-    存的是**归一后的** `mcshared.loot.Table`，不是原始 JSON：方言差异
+    存的是**归一后的** `datapack_canon.pack.loot.Table`，不是原始 JSON：方言差异
     （`condition` / `conditions`、`modifier` / `functions`）在加载时一次性消掉，
     期望计算不再关心数据包版本。
     """

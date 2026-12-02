@@ -42,7 +42,7 @@ import math
 from dataclasses import dataclass
 
 from .actions import Action, ActionSet
-from mcshared.scc import component_members, strongly_connected
+from datapack_canon.util.graph import component_members, strongly_connected
 
 # 「拿不到层号」用的哨兵。用 `inf` 而不是 `None` 是为了能直接比大小。
 UNREACHABLE = math.inf

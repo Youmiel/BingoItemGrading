@@ -167,7 +167,7 @@
 实测：3128 条来源里 2542 条有推导值，手工表命中数 0。剩下 586 条的分布就是缺口清单。
 细节与判据见 [ADR 0027](../adr/0027-per-trigger-expectation.md)。
 
-战利品表的语法解析与 RecipeAnalysis 共用 `src/mcshared/`（junction 拼到 `ra.mcshared`），
+战利品表与配方的语法解析与 RecipeAnalysis 共用 `datapack_canon` 包，
 见 [ADR 0026](../adr/0026-shared-parsing-layer.md)。语义与概率不共用：上游按存在性求解，
 本侧才计算数量。
 

@@ -35,7 +35,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from mcshared.snbt import SnbtError, parse_snbt
+from datapack_canon.nbt import SnbtError, parse_snbt
 
 from .gamedata import (
     PORTAL_FRAME_HEIGHT,

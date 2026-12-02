@@ -17,43 +17,41 @@ RecipeAnalysis 的 `adapters/loot.py` 已经把这四件事处理干净（含「
 
 ## 决定
 
-抽出 `src/mcshared/`，只放**语法还原**：
+抽出独立包 `datapack_canon`（仓库 `DatapackCanon`），只放**语法还原**：
 
-- `loot.normalize_table(doc, table_id)` → `Table`（`Pool` / `Entry` 树，保留 `raw`）
-- `loot.condition_type` / `normalize_conditions` / `normalize_functions` / `walk_entry`
-- `loot.fact_payload(table)` → RecipeAnalysis 的事实形状
-- `jsonio.read_json` / `read_json_object`
+- `pack.loot`：`normalize_table(doc, table_id)` → `Table`（`Pool` / `Entry` 树，保留 `raw`）、
+  `condition_type` / `normalize_conditions` / `normalize_functions` / `walk_entry`、
+  `fact_payload(table)` → RecipeAnalysis 的事实形状
+- `pack.recipe`：`normalize_recipe` / `ingredient_slots` / `RecipeIR`
+- `pack.trade`、`pack.template`、`nbt.snbt`、`util.json`
 
 不放的东西同样重要：
 
 - **语义**（`serializer → station`、legacy 表映射）留在 RecipeAnalysis 的 IR 层。
 - **概率与代价**留在 BingoItemGrading 的 `loot/expect.py`：上游按存在性求解，刻意不算数量。
 
-## 接线方式（临时）
+## 接线方式
 
-物理副本只有一份，在 `BingoItemGrading/src/mcshared/`。
-RecipeAnalysis 通过 junction 引用：`RecipeAnalysis/src/ra/mcshared` → `BingoItemGrading/src/mcshared`，
-`ra` 侧以 `ra.mcshared` 导入，`bingo_grading` 侧以顶层 `mcshared` 导入。
+`DatapackCanon` 是独立仓库（[GitHub](https://github.com/Youmiel/DatapackCanon)），两个项目各自以可编辑方式安装它：
 
-两侧的 `.gitignore` 都排除了 junction 挂载点——否则 git 会把同一份代码当普通目录再提交一遍。
+```bash
+git clone https://github.com/Youmiel/DatapackCanon.git
+pip install -e DatapackCanon
+```
 
-抽取稳定后可以各自独立发布，届时删掉 junction 与 `ra/adapters/loot.py` 里的再导出即可，
-两边的调用点不需要改。
+- 两边都以 `from datapack_canon.pack.loot import ...` 导入。
+- 代码物理只有一份，两个项目不保留副本。
+- 子包职责与依赖约束见该仓库的 `README.md`。
 
 ## 判据
 
-改动前后必须逐字节一致，两个层次各有一个校验脚本：
+改动前后必须逐字节一致：
 
-- `tools/check_loot_parity.py`：1447 张原版表 + 6 张地形包覆盖表，比较
-  `fact_payload` 的 JSON 文本与 `missing` 列表，**0 处差异**。
-- `tools/check_expect_parity.py`：1447 张表 × 两种工具条件，比较 `per_item` 与
-  `total_items`，**0 处非预期差异**（3 张 `equipment/*` 是有意的修复，见 ADR 0027）。
-- RecipeAnalysis 全量测试 455 通过；重跑 `ra ingest --label 26.3` 后
-  `facts/loot_table.jsonl` 的 SHA-256 不变。
+- `tools/check_loot_parity.py`：原版表与地形包覆盖表，比较 `fact_payload` 的 JSON 文本与 `missing` 列表，**0 处差异**。比较时剔除适配器在语法层之上补的 `map_*` / `product_id`。
+- 两个项目的全量测试通过；重跑 `ra ingest --label <label>` 后对应事实文件的 SHA-256 不变。
 
 ## 后果
 
+- `DatapackCanon` 有独立的版本与发布流程；`SCHEMA_VERSION` 按数据族演进，不再需要人工同步两份代码。
 - 新增实例：`tools/check_loot_parity.py` 依赖上游项目 `RecipeAnalysis` 存在；`data/upstream/` 不入库，
   所以它是**本地校验**，不是 CI 守卫。
-- 代价：`mcshared` 没有独立版本号与发布流程，改动同时影响两个仓库。`SCHEMA_VERSION`
-  只标示归一形状，不解决协同问题。这是「暂时」的含义。

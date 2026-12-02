@@ -1,11 +1,10 @@
 """路线图的显示数据结构。
 
-同构副本，来源：`ref/RecipeAnalysis/src/ra/report/paths/graph.py` 的
-`PathGraph`（不含 `Builder`）。本仓库只复用它的**渲染契约**，图仍由
-`adapter.to_path_graph()` 从本项目的 `PathTree` 构造。
+来源：RecipeAnalysis 的 `ra/report/paths/graph.py` 的 `PathGraph`（不含 `Builder`）。
+本仓库只复用它的**渲染契约**，图由 `adapter.to_path_graph()` 从本项目的
+`PathTree` 构造。
 
-与上游的同步约定同 `src/mcshared/`：字段增删要两边一起改，否则
-`render.build_dot()` 会读到不存在的键。
+字段增删要与上游一起改，否则 `render.build_dot()` 会读到不存在的键。
 """
 
 from __future__ import annotations

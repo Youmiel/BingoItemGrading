@@ -36,7 +36,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from mcshared.loot import Entry, Table, local_id, normalize_table
+from datapack_canon.pack.loot import Entry, Table, local_id, normalize_table
 
 from .tables import LootTableSet
 

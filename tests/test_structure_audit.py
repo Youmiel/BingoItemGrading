@@ -93,8 +93,10 @@ def test_new_set_from_version_bump_is_reported(tmp_path: Path) -> None:
     assert report.unregistered_variants == ("minecraft:crystal_grotto_core",)
     assert report.unmapped_tables == ("minecraft:chests/crystal_grotto",)
     text = "；".join(report.problems())
-    assert "[structure_members]" in text
-    assert "[loot_prefixes]" in text
+    # 三张表现在由 `bg data ingest` 派生，所以指引是「重跑 ingest」
+    # 或补最小别名，而不是让人手抄整张表。
+    assert "bg data ingest" in text
+    assert "[loot_aliases]" in text
 
 
 def test_feature_rows_do_not_require_variants(tmp_path: Path) -> None:

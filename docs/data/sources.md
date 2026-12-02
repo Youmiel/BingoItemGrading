@@ -76,7 +76,7 @@
 |---|---|
 | `block_drop` | 同 `subject` |
 | `mob_drop` / `shear` | 基础实体 ID，去掉变体后缀（`minecraft:sheep/black` → `minecraft:sheep`） |
-| `loot_table` / `suspicious_block` | 结构集合 ID，由 `data/knowledge/structure_sets.toml` 最长前缀匹配；匹配不到为 `null` |
+| `loot_table` / `suspicious_block` | 结构集合 ID，由派生登记 `data/stats/<pack>/structure_sets.json` 最长前缀匹配；匹配不到为 `null` |
 
 上游的箱子桥接只给 `assume:structure_loot`，结构身份只在表路径里。因此结构的到达代价按 `stat_subject`（结构集合）查统计，不按 `hard_prereq`。
 
@@ -97,9 +97,13 @@
 
 修之前，红石线的表在 `blocks/` 下被当成地表方块，实际它只由古代城市模板放置在 y≈-51。修复后 323 条来源被识别为「只由结构放置」，124 条从 `surface` 改判为 `underground`。
 
-模板路径 → 结构集合的映射在 `data/knowledge/structure_sets.toml` 的 `[template_prefixes]`，与箱子表的 `[loot_prefixes]` 分开：前者对齐「方块被哪个结构放置」，后者对齐「箱子表属于哪个结构」。
+模板路径 → 结构集合的映射在派生登记的 `template_prefixes`，与箱子表的 `loot_prefixes` 分开：前者对齐「方块被哪个结构放置」，后者对齐「箱子表属于哪个结构」。
 
-两张表都是人工维护的。升版本后上游会多测出新结构，数据自动进 `data/stats/`，但映射要补——漏了会静默降级（来源整条缺席、跑一趟路线消失）。补登记清单与 `bg doctor` 怎么用，见 [`structure-registration.md`](structure-registration.md)。
+这两张表由 `bg data ingest` 从上游产物派生——集合→变体来自采集侧 `structure-sets.json`，
+模板→集合来自 `worldgen.jsonl` 的结构池展开，表→集合来自模板/实测两边的并集。
+`data/knowledge/structure_sets.toml` 只保留推不出来的别名（目录名与变体名对不上、
+上游没记录归属的表）。派生细节与 `bg doctor` 的用法见
+[`structure-registration.md`](structure-registration.md)。
 
 `branch_mine` 是保留值，当前不产生：它描述玩家拿到工具后主动开展的挖掘策略，没有对应的来源判定规则。
 

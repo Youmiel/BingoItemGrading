@@ -9,7 +9,7 @@ from pathlib import Path
 from bingo_grading import paths
 from bingo_grading import gamedata
 from bingo_grading.case.sources import seconds
-from bingo_grading.sources.knowledge import load_structure_maps
+from bingo_grading.sources.knowledge import load_structure_maps_for
 
 
 def cost_cv(
@@ -261,7 +261,5 @@ def _short(name: str) -> str:
 
 @lru_cache(maxsize=1)
 def _structure_maps():
-    """结构集合映射。与 `CaseContext` 用的是同一份文件，读一次缓存。"""
-    from bingo_grading import paths
-
-    return load_structure_maps(paths.KNOWLEDGE_ROOT / "structure_sets.toml")
+    """结构集合映射。与 `CaseContext` 用的是同一份派生结果，读一次缓存。"""
+    return load_structure_maps_for()

@@ -153,6 +153,23 @@ def collector_run(pack: str, override: str | None = None) -> Resolved:
     return Resolved(local, MISSING)
 
 
+def stats_pack(pack: str | None = None) -> str | None:
+    """`data/stats/` 里带派生登记文件的 pack 版本。
+
+    结构集合映射按 pack 派生（`<stats>/<pack>/structure_sets.json`），而
+    大量调用点（案例上下文、动作构建）本来就不关心具体版本。只有一个
+    pack 有派生文件时直接用它；多个则必须显式指定，避免拿错版本。
+    """
+    if pack is not None:
+        return pack if (STATS_ROOT / pack / "structure_sets.json").exists() else None
+    candidates = sorted(
+        path.name
+        for path in STATS_ROOT.iterdir()
+        if path.is_dir() and (path / "structure_sets.json").exists()
+    ) if STATS_ROOT.is_dir() else []
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def template_facts(pack: str, override: str | None = None) -> Resolved:
     """上游 `template.jsonl`（结构模板的箱子构成）。"""
     if override:

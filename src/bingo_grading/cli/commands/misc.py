@@ -12,7 +12,7 @@ from ...sources import actionsets
 from ...sources import graph as graph_module
 from ...sources import index as source_index
 from ...sources.actions import default_index
-from ...sources.knowledge import KnowledgeError, load_routes, load_structure_maps, probabilities_table
+from ...sources.knowledge import KnowledgeError, load_routes, load_structure_maps_for, probabilities_table
 from ...sources.structure_audit import audit as audit_structures
 from ...stats import store as stats_store
 from ...stats.model import StatError
@@ -195,7 +195,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
 
     try:
-        structures = load_structure_maps(Path(args.knowledge) / "structure_sets.toml")
+        structures = load_structure_maps_for(args.pack)
     except KnowledgeError as exc:
         checks.append(("structures", False, str(exc)))
     else:

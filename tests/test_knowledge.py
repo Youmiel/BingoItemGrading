@@ -11,6 +11,7 @@ from bingo_grading.sources.knowledge import (
     KnowledgeError,
     load_routes,
     load_structure_maps,
+    load_structure_maps_for,
     probabilities_table,
 )
 
@@ -104,6 +105,9 @@ def test_repository_knowledge_files_load() -> None:
     assert probabilities_table().table
     routes = load_routes(root / "routes.toml")
     assert routes.underground_blocks
-    structures = load_structure_maps(root / "structure_sets.toml")
-    assert structures.set_for_table("minecraft:chests/village/village_temple") == "minecraft:villages"
-    assert "minecraft:trial_chambers" in structures.underground_sets
+    # 映射由 `bg data ingest` 派生到 `data/stats/<pack>/structure_sets.json`，
+    # TOML 只剩不可派生的别名，所以这里走 `load_structure_maps_for`。
+    if paths.stats_pack() is not None:
+        structures = load_structure_maps_for()
+        assert structures.set_for_table("minecraft:chests/village/village_temple") == "minecraft:villages"
+        assert "minecraft:trial_chambers" in structures.underground_sets

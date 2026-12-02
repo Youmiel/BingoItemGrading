@@ -19,7 +19,7 @@ from ...sources import index as source_index
 from ...sources.drops import DropIndex
 from ...sources.exposure import ExposureRoutes
 from ...sources.index import build as build_sources
-from ...sources.knowledge import load_routes, load_structure_maps, probabilities_table
+from ...sources.knowledge import load_routes, load_structure_maps_for, probabilities_table
 from ...slots.build import build as build_slots
 from ...slots.build import write as write_slots
 from ...slots.report import item_slots, report as slot_report
@@ -147,7 +147,7 @@ def cmd_sources_build(args: argparse.Namespace) -> int:
     knowledge = Path(args.knowledge)
     probabilities = probabilities_table()
     routes = load_routes(knowledge / "routes.toml")
-    structures = load_structure_maps(knowledge / "structure_sets.toml")
+    structures = load_structure_maps_for(getattr(args, "pack_version", None) or args.label)
     # 地下结构集合写在结构映射文件里，路线规则要合并后才能用上。
     routes = dataclasses.replace(
         routes, underground_structure_sets=structures.underground_sets

@@ -228,9 +228,9 @@ def load_structure_maps(path: Path) -> StructureMaps:
     if not path.exists():
         return StructureMaps()
     doc = _read_toml(path)
-    raw = doc.get("loot_prefixes")
+    raw = doc.get("loot_prefixes") or {}
     if not isinstance(raw, dict):
-        raise KnowledgeError(f"{path}: 缺 [loot_prefixes] 表")
+        raise KnowledgeError(f"{path}: loot_prefixes 必须是表")
     pairs: list[tuple[str, str]] = []
     for prefix, set_id in raw.items():
         if not isinstance(set_id, str) or not set_id:
@@ -251,6 +251,18 @@ def load_structure_maps(path: Path) -> StructureMaps:
             raise KnowledgeError(f"{path}: template_prefixes.{prefix} 必须是结构集合 ID")
         template_pairs.append((prefix, set_id))
 
+    # 派生表之外的**人工别名**：上游命名与变体名对不上、或上游没有记录归属的项。
+    # 它们与 `[template_prefixes]` / `[loot_prefixes]` 同义，只是名字分开，
+    # 表示「这条不是从上游派生出来的」。
+    for prefix, set_id in (doc.get("template_prefix_aliases") or {}).items():
+        if not isinstance(set_id, str) or not set_id:
+            raise KnowledgeError(f"{path}: template_prefix_aliases.{prefix} 必须是结构集合 ID")
+        template_pairs.append((prefix, set_id))
+    for table, set_id in (doc.get("loot_aliases") or {}).items():
+        if not isinstance(set_id, str) or not set_id:
+            raise KnowledgeError(f"{path}: loot_aliases.{table} 必须是结构集合 ID")
+        pairs.append((table, set_id))
+
     underground = _str_tuple(doc, path, "underground_sets")
 
     members_raw = doc.get("structure_members") or {}
@@ -262,6 +274,12 @@ def load_structure_maps(path: Path) -> StructureMaps:
             raise KnowledgeError(
                 f"{path}: structure_members.{set_id} 必须是字符串数组"
             )
+        members.append((set_id, tuple(value)))
+    # 没有 `worldgen/structure_set` 定义的集合（沙漠水井、地牢）不在
+    # `structure-sets.json` 里，变体只能手工登记。
+    for set_id, value in (doc.get("feature_members") or {}).items():
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise KnowledgeError(f"{path}: feature_members.{set_id} 必须是字符串数组")
         members.append((set_id, tuple(value)))
 
     volumes_raw = doc.get("feature_volumes") or {}
@@ -305,6 +323,61 @@ def load_structure_maps(path: Path) -> StructureMaps:
         feature_volumes=tuple(feature_volumes),
         structure_depths=tuple(depths),
         maps=tuple(maps),
+    )
+
+
+def load_structure_maps_for(
+    pack: str | None = None, *, knowledge: Path | None = None, stats: Path | None = None
+) -> StructureMaps:
+    """按 pack 加载结构映射：派生文件优先，TOML 只补不可派生的部分。
+
+    `pack=None` 时用 `paths.stats_pack()` 解析（只有一个 pack 有派生文件时
+    直接用）。没有派生文件就退回纯 TOML：旧快照没有 `structure_sets.json`，
+    此时要求 TOML 里仍有完整登记。
+    """
+    from dataclasses import replace
+
+    from .. import paths
+    from ..stats import structure_registry as registry_module
+
+    base = load_structure_maps(Path(knowledge or paths.KNOWLEDGE_ROOT) / "structure_sets.toml")
+    if stats is not None:
+        registry = registry_module.load(Path(stats))
+    else:
+        resolved = paths.stats_pack(pack)
+        registry = None if resolved is None else registry_module.load(paths.STATS_ROOT / resolved)
+    if registry is None:
+        return base
+
+    conflicts = [
+        (prefix, registry.loot_prefixes[prefix], set_id)
+        for prefix, set_id in base.loot_prefixes
+        if prefix in registry.loot_prefixes and registry.loot_prefixes[prefix] != set_id
+    ]
+    conflicts += [
+        (prefix, registry.template_prefixes[prefix], set_id)
+        for prefix, set_id in base.template_prefixes
+        if prefix in registry.template_prefixes and registry.template_prefixes[prefix] != set_id
+    ]
+    if conflicts:
+        detail = "；".join(f"{key}: 派生={derived} TOML={manual}" for key, derived, manual in conflicts)
+        raise KnowledgeError(f"结构映射派生值与 TOML 别名冲突（{detail}）；删掉 TOML 里的重复登记")
+
+    # 人工登记优先：别名是「上游没有的信息」，派生不会覆盖它。
+    loot_prefixes = dict(registry.loot_prefixes)
+    for prefix, set_id in base.loot_prefixes:
+        loot_prefixes[prefix] = set_id
+    template_prefixes = dict(registry.template_prefixes)
+    for prefix, set_id in base.template_prefixes:
+        template_prefixes[prefix] = set_id
+
+    return replace(
+        base,
+        loot_prefixes=tuple(sorted(loot_prefixes.items(), key=lambda item: -len(item[0]))),
+        template_prefixes=tuple(
+            sorted(template_prefixes.items(), key=lambda item: -len(item[0]))
+        ),
+        members=tuple(sorted(registry.members.items())),
     )
 
 

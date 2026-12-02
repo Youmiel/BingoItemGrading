@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Mapping
 from bingo_grading import paths
 from bingo_grading.gamedata import FISH_WATER_BIOMES, LAVA_LAKE_SETS, WATER_BLOCKS
-from bingo_grading.sources.knowledge import StructureMaps, load_structure_maps
+from bingo_grading.sources.knowledge import StructureMaps, load_structure_maps_for
 
 
 class CaseError(ValueError):
@@ -282,5 +282,5 @@ def _normalize_condition(condition: str) -> str:
 
 @lru_cache(maxsize=1)
 def _structure_maps() -> StructureMaps:
-    """结构集合映射（集合 → 变体）。读一次就缓存。"""
-    return load_structure_maps(paths.KNOWLEDGE_ROOT / "structure_sets.toml")
+    """结构集合映射（集合 → 变体）。派生文件优先，读一次就缓存。"""
+    return load_structure_maps_for()

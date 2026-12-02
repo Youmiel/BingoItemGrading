@@ -13,9 +13,10 @@ from ... import paths
 from ... import tags as tag_module
 from ... import upstream as upstream_module
 from ...loot.tables import load as load_loot_tables
-from ...sources.knowledge import load_structure_maps
+from ...sources.knowledge import load_structure_maps_for
 from ...slots.report import report as slot_report
 from ...stats import store as stats_store
+from ...stats import structure_registry as registry_module
 from ...stats.importers import loot as loot_import
 from ...stats.importers import spawn as spawn_import
 from ...stats.importers import structure as structure_import
@@ -116,6 +117,9 @@ def cmd_stats_import(args: argparse.Namespace) -> int:
                 preserved += 1
 
     stats_store.dump(store, out)
+    registry_report = _derive_structure_registry(
+        store, run_dir, pack, out, paths.KNOWLEDGE_ROOT
+    )
 
     # 溯源文件：证明这批统计来自哪个地形包、哪个种子。与快照同目录。
     target_path = out / "target.json"
@@ -129,6 +133,7 @@ def cmd_stats_import(args: argparse.Namespace) -> int:
     report["path"] = str(out)
     report["target_path"] = str(target_path)
     report["structure"] = structure_report
+    report["structure_registry"] = registry_report
     report["trade"] = trade_report
     report["spawn"] = spawn_report
     report["preserved_rows"] = preserved
@@ -152,11 +157,83 @@ def cmd_stats_import(args: argparse.Namespace) -> int:
 
 
 
+def _content_tables(store: WorldStatStore) -> dict[str, tuple[str, ...]]:
+    """`structure_content` 行 → 变体里实际出现的箱子表。"""
+    out: dict[str, list[str]] = {}
+    for row in store.of_type("structure_content"):
+        tables = sorted((row.value or {}).get("loot_tables") or {})
+        if tables:
+            out[row.subject] = tables
+    return {key: tuple(value) for key, value in out.items()}
+
+
+def _graph_template_paths(pack: str) -> tuple[str, ...]:
+    """可达性图里 `bindings/template_block` 引用的模板路径（真实输入域）。"""
+    from ...sources import graph as graph_module
+
+    path = paths.recipe_analysis(pack).path / "graph.json"
+    if not path.exists():
+        return ()
+    try:
+        graph = graph_module.load(path)
+    except graph_module.GraphError:
+        return ()
+    found: list[str] = []
+    for rule in graph.rules:
+        for template in rule.meta.get("templates") or []:
+            if isinstance(template, str):
+                found.append(template)
+    return tuple(found)
+
+
+def _derive_structure_registry(
+    store: WorldStatStore, run_dir: Path, pack: str, out: Path, knowledge: Path
+) -> dict:
+    """派生「集合 → 变体 / 箱子表 / 模板目录」并写到统计目录。
+
+    上游已经把结构集合清单导出成 `structure-sets.json`，再手抄一份到
+    `structure_sets.toml` 就是二次转手：升版本时必然漏。这里在 ingest 时
+    一次性算出来落盘，知识表只保留上游真没给的部分。
+    """
+    toml = Path(knowledge) / "structure_sets.toml"
+    aliases, feature_members, loot_aliases = registry_module.read_knowledge(toml)
+    facts = paths.recipe_analysis(pack).path / "facts"
+    try:
+        registry = registry_module.derive(
+            pack_version=pack,
+            run_dir=run_dir,
+            worldgen_facts=facts / "worldgen.jsonl",
+            template_facts=facts / "template.jsonl",
+            aliases=aliases,
+            feature_members=feature_members,
+            loot_aliases=loot_aliases,
+            content_tables=_content_tables(store),
+            exclude_variants=tuple(v for variants in feature_members.values() for v in variants),
+            graph_template_paths=_graph_template_paths(pack),
+        )
+    except registry_module.RegistryError as exc:
+        return {"error": str(exc)}
+    path = registry_module.dump(registry, out)
+    return {
+        "path": str(path),
+        "run": registry.run,
+        "sets": len(registry.members),
+        "variants": sum(len(value) for value in registry.members.values()),
+        "loot_tables": len(registry.loot_prefixes),
+        "template_prefixes": len(registry.template_prefixes),
+        "ambiguous_tables": sorted(registry.ambiguous_tables),
+        "unresolved_segments": list(registry.unresolved_template_segments),
+        "prefix_conflicts": sorted(registry.prefix_conflicts),
+    }
+
+
 def cmd_loot_build(args: argparse.Namespace) -> int:
     args.label = args.label or args.pack_version
     """解析战利品表 → `loot_expectation` 行，并入统计快照。"""
     knowledge = Path(args.knowledge)
-    structures = load_structure_maps(knowledge / "structure_sets.toml")
+    structures = load_structure_maps_for(
+        args.pack_version, knowledge=knowledge, stats=stats_path(args.pack_version, args.stats)
+    )
 
     # 战利品表取**生效后的合并结果**：上游已按 `pack.mcmeta` 的 overlay 区间
     # 判定并逐层覆盖，产出 `datapack-merged/`，同步时落到 `data/upstream/<pack>/datapack/`。

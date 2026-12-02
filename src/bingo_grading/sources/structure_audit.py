@@ -1,18 +1,18 @@
 """结构集合登记覆盖对账。
 
-上游升版本后多测到一个结构集合，`data/stats/` 里会自动出现相应数据
-（`structure_density` / `structure_content` / `loot_expectation` 都由
-采集产物或模板解析生成，不依赖本项目的表），但**两处人工登记仍要补**，
-漏了不报错、只静默降级：
+三张映射表（集合 → 变体 / 箱子表 → 集合 / 模板目录 → 集合）由
+`bg data ingest` 从上游产物派生（见 `stats/structure_registry.py`），
+本模块只做「派生结果 vs 统计行」的一致性检查：两者同源时应当零差集，
+出现差集意味着派生输入缺失或知识表里的别名写错。
 
-- `[loot_prefixes]`（箱子表路径 → 集合）：漏了 `set_for_table()` 返回 `None`，
-  动作层记「表未映射到结构集合」，该结构的箱子物品少一条来源；
-  若它同时是某物品的唯一来源，物品会整个掉进 `no_action_items`。
-- `[structure_members]`（集合 → 变体）：漏了 `containers_per_site()` 取不到
-  变体样本，「跑一趟」路线缺席（记「缺每处箱数」），只能退回逐表路线。
+两类真实降级仍然存在，只是现在能枚举出来：
 
-本模块把这两类降级变成可枚举的差集，供 `bg doctor` 检查。只读统计与 TOML，
-不改任何数值。
+- 少了一张表映射（`set_for_table()` 返回 `None`）：该结构的箱子物品
+  少一条来源；若它是唯一来源，物品会整个掉进 `no_action_items`。
+- 少了集合的变体清单：`containers_per_site()` 取不到变体样本，
+  「跑一趟」路线缺席，只能退回逐表路线。
+
+只读统计与派生文件，不改任何数值。
 """
 
 from __future__ import annotations
@@ -94,28 +94,31 @@ class StructureAudit:
         out: list[str] = []
         if self.unregistered_sets:
             out.append(
-                f"{len(self.unregistered_sets)} 个结构集合缺 [structure_members]"
-                f"（跑一趟路线缺席）：{_sample(self.unregistered_sets)}"
+                f"{len(self.unregistered_sets)} 个结构集合缺变体登记"
+                f"（跑一趟路线缺席，重跑 `bg data ingest`）：{_sample(self.unregistered_sets)}"
             )
         if self.unregistered_variants:
             out.append(
                 f"{len(self.unregistered_variants)} 个变体不属于任何集合"
-                f"（等权平均少样本，补 [structure_members]）：{_sample(self.unregistered_variants)}"
+                f"（等权平均少样本，重跑 `bg data ingest` 或补 [feature_members]）："
+                f"{_sample(self.unregistered_variants)}"
             )
         if self.unmapped_tables:
             out.append(
                 f"{len(self.unmapped_tables)} 张箱子表未映射到集合"
-                f"（来源整条缺席，补 [loot_prefixes]）：{_sample(self.unmapped_tables)}"
+                f"（来源整条缺席，重跑 `bg data ingest` 或补 [loot_aliases]）："
+                f"{_sample(self.unmapped_tables)}"
             )
         if self.stale_members:
             out.append(
-                f"{len(self.stale_members)} 个登记的变体没有密度行"
-                f"（可能已改名，查 [structure_members]）：{_sample(self.stale_members)}"
+                f"{len(self.stale_members)} 个集合有变体却无密度行"
+                f"（重跑 `bg data ingest`；删除后上游不再测量则属正常）："
+                f"{_sample(self.stale_members)}"
             )
         if self.dangling_prefix_sets:
             out.append(
                 f"{len(self.dangling_prefix_sets)} 个前缀指向未登记的集合"
-                f"（映射永远命中不到，修 [loot_prefixes] / [template_prefixes]）："
+                f"（映射永远命中不到，改 [template_prefix_aliases] / [loot_aliases]）："
                 f"{_sample(self.dangling_prefix_sets)}"
             )
         return out

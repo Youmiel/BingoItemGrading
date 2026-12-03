@@ -84,6 +84,13 @@ underground_sets = [
 "minecraft:strongholds" = 32.0
 "minecraft:monster_rooms" = 30.0
 "minecraft:trial_chambers" = -20.0
+# 矿井的 `mineshaft.json` 没有 `start_height` 字段，起始房间由
+# `StructurePiecesBuilder.moveBelowSeaLevel(seaLevel=63, offset=10)` 下沉：
+# 房间顶层均匀落在 y≈-55..52（上限 63−10，下界随房间跨度变化），期望 ≈ -1.5。
+# 期望约 -1.5，取 0 是整数化的近似（竖井少算一格半，可忽略）。
+# 漏登记时该路线只算水平跑图，会让「在矿井里挖钻石」比「下洞穴挖」
+# 便宜 8%，是偏乐观的主要来源之一。
+"minecraft:mineshafts" = 0.0
 
 # 结构集合 → 指向它的藏宝图物品。
 #

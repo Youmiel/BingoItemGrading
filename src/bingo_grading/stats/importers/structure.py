@@ -36,6 +36,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from datapack_canon.util.ident import local_id
+
 from ..model import WorldStat
 
 INDEX = "structure-interior.json"
@@ -128,8 +130,9 @@ def _structure_templates(row: dict) -> list[str]:
 def _local(template: str) -> str:
     """`minecraft:village/plains/houses/a` → `village/plains/houses/a`。
 
-    采集侧报的是带命名空间的模板 ID，模板清单里是不带的。\n    """
-    return template.split(":", 1)[-1]
+    采集侧报的是带命名空间的模板 ID，模板清单里是不带的。
+    """
+    return local_id(template)
 
 
 def build_templates(

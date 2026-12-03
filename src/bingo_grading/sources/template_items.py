@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from datapack_canon.util.ident import local_id
+
 from .. import paths
 
 INDEX_PATTERN = "structure-interior.*.json"
@@ -44,7 +46,7 @@ def _local(name: str) -> str:
 
     采集侧与解析侧的模板名一个带命名空间、一个不带，统一去掉再比。
     """
-    return name.split(":", 1)[-1]
+    return local_id(name)
 
 
 def _structure_templates(run_dir: Path) -> dict[str, dict[str, float]]:

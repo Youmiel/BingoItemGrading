@@ -22,14 +22,14 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from datapack_canon.contracts.facts import FactRowError, iter_rows
+from datapack_canon.pack.tag import TagRow, TagTable, normalize_row
+
 ITEM_REGISTRY = "minecraft:item"
 TRADE_REGISTRY = "minecraft:villager_trade"
-
-MAX_DEPTH = 8
 
 
 class TagError(ValueError):
@@ -38,32 +38,29 @@ class TagError(ValueError):
 
 @dataclass
 class TagSet:
-    """`registry → tag id → 成员（含嵌套引用）`。"""
+    """`registry → tag id → 成员（含嵌套引用）`。
+
+    归一与展开在 `datapack_canon.pack.tag.TagTable`。这里保留 `by_registry`
+    形状，因为调用方与测试都按这个形状构造。
+    """
 
     by_registry: dict[str, dict[str, tuple[str, ...]]] = field(default_factory=dict)
+    _table: TagTable = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        self._table = TagTable(
+            TagRow(registry=registry, tag=tag, members=tuple(members))
+            for registry, tags in self.by_registry.items()
+            for tag, members in tags.items()
+        )
 
     def members(self, tag: str, *, registry: str = ITEM_REGISTRY) -> tuple[str, ...]:
         """标签的成员，嵌套引用不展开。找不到时返回空元组。"""
-        return self.by_registry.get(registry, {}).get(tag, ())
+        return self._table.members(registry, tag)
 
     def expand(self, tag: str, *, registry: str = ITEM_REGISTRY) -> tuple[str, ...]:
         """递归展开成最终成员，去重并保持首次出现顺序。"""
-        out: list[str] = []
-        seen_tags: set[str] = set()
-
-        def walk(current: str, depth: int) -> None:
-            if depth > MAX_DEPTH or current in seen_tags:
-                return
-            seen_tags.add(current)
-            for value in self.members(current, registry=registry):
-                name = value[1:] if value.startswith("#") else value
-                if value.startswith("#"):
-                    walk(name, depth + 1)
-                elif name not in out:
-                    out.append(name)
-
-        walk(tag, 0)
-        return tuple(out)
+        return self._table.expand(registry, tag)
 
     def resolve_ref(self, ref: str, *, registry: str = ITEM_REGISTRY) -> tuple[str, ...]:
         """`#tag` 或普通 ID → 成员列表。非引用原样返回单元素元组。"""
@@ -80,23 +77,13 @@ def load(path: Path) -> TagSet:
     path = Path(path)
     if not path.exists():
         return TagSet()
-    out: TagSet = TagSet()
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise TagError(f"{path}: 不是合法 JSON：{exc}") from exc
-        payload = row.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        tag = payload.get("tag")
-        registry = payload.get("registry")
-        if not isinstance(tag, str) or not isinstance(registry, str):
-            continue
-        values = [str(value) for value in (payload.get("values") or []) if isinstance(value, str)]
-        nested = [str(value) for value in (payload.get("nested") or []) if isinstance(value, str)]
-        merged = tuple(dict.fromkeys(values + [f"#{name.lstrip('#')}" for name in nested]))
-        out.by_registry.setdefault(registry, {})[tag] = merged
-    return out
+    by_registry: dict[str, dict[str, tuple[str, ...]]] = {}
+    try:
+        for row in iter_rows(path):
+            normalized = normalize_row(row.get("payload"))
+            if normalized is None:
+                continue
+            by_registry.setdefault(normalized.registry, {})[normalized.tag] = normalized.members
+    except FactRowError as exc:
+        raise TagError(str(exc)) from exc
+    return TagSet(by_registry=by_registry)

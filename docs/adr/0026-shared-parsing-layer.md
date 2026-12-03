@@ -55,3 +55,18 @@ pip install -e DatapackCanon
 - `DatapackCanon` 有独立的版本与发布流程；`SCHEMA_VERSION` 按数据族演进，不再需要人工同步两份代码。
 - 新增实例：`tools/check_loot_parity.py` 依赖上游项目 `RecipeAnalysis` 存在；`data/upstream/` 不入库，
   所以它是**本地校验**，不是 CI 守卫。
+
+## 后续（2026-12-03）：从「只放语法」扩到「凡两侧一致的复用件」
+
+最初的措辞是「只放语法还原」。实际维护下来，判断标准不该是「是不是语法」，而是
+「两侧是否需要同一份、且不依赖各自的规则模型」。按这个标准又上提了四类：
+
+- `pack.tag`：标签行归一与递归展开。两侧原各有一份，算法一致、输入形态不同
+  （jsonl 行 vs `Fact` 对象）。
+- `pack.trade.count_range`：`{min, max}` 区间的**识别**。取中点当期望的口径仍留在下游。
+- `contracts.facts`：`facts/*.jsonl` 行的最小形状断言（顶层对象 + `payload` 对象 +
+  可选键类型）。**不复制 `KINDS` 枚举**——种类表属于生产方。
+- `render`：`PathGraph` 容器、DOT 生成、配色常量。项目特化的中文文案与成本档位
+  仍留在各项目；样式差异通过 `options` 上的可选属性读取。
+
+判据不变：改动前后两侧全量测试通过；共享实现替换后产物逐字节一致。

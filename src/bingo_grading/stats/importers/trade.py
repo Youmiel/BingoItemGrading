@@ -28,6 +28,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from datapack_canon.pack.trade import count_range
+
 from ..model import WorldStat
 
 TRADE_REGISTRY = "minecraft:villager_trade"
@@ -51,19 +53,22 @@ def _count(value: object) -> int:
     区间是附魔类报价的真实形状（同一本书的价格随附魔等级浮动，vanilla 5–64）。
     取区间中点当期望——与 `loot/expect.py` 的期望口径一致。**绝不退回 1**：
     把 5–64 的报价当成 1 个，会让附魔书的路线便宜几十倍，比缺席更糟。
+
+    区间的**识别**在 `datapack_canon.pack.trade.count_range`（语法层）；
+    这里只做中点与取整，那是本项目的期望口径。
     """
     if isinstance(value, bool):
         return 1
     if isinstance(value, (int, float)):
         return int(value)
-    if isinstance(value, dict):
-        low, high = value.get("min"), value.get("max")
-        if isinstance(low, (int, float)) and isinstance(high, (int, float)):
-            # 中点向上取整：`round()` 在 .5 上走银行家舍入，结果依赖奇偶，
-            # 写死 +0.5 更可预测。
-            return int((float(low) + float(high)) / 2 + 0.5)
-        if isinstance(low, (int, float)):
+    span = count_range(value)
+    if span is not None:
+        low, high = span
+        if high is None:
             return int(low)
+        # 中点向上取整：`round()` 在 .5 上走银行家舍入，结果依赖奇偶，
+        # 写死 +0.5 更可预测。
+        return int((low + high) / 2 + 0.5)
     return 1
 
 

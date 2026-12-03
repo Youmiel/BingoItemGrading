@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from datapack_canon.contracts.facts import FactRowError, iter_rows
 from datapack_canon.pack.recipe.ir import RecipeIR
 
 from bingo_grading.tags import TagSet, load as load_tags
@@ -358,35 +359,31 @@ def load(
     skipped = 0
     partial = 0
     parsed: list[tuple[RecipeIR, str]] = []
-    for line in target.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            row = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise RecipeFactError(f"{target} 不是合法 JSONL：{exc}") from exc
-        if row.get("kind") != "recipe":
-            continue
-        status = row.get("status")
-        if status == "failed":
-            skipped += 1
-            continue
-        if status == "partial":
-            partial += 1
-        payload = row.get("payload") or {}
-        serializer = payload.get("serializer")
-        try:
-            ir = RecipeIR.from_payload(
-                payload,
-                station=stations.get(serializer) if isinstance(serializer, str) else None,
-            )
-        except ValueError:
-            skipped += 1
-            continue
-        unparsed.update(ir.unparsed)
-        provenance = row.get("prov") or {}
-        parsed.append((ir, str(provenance.get("file") or "")))
+    try:
+        for row in iter_rows(target):
+            if row.get("kind") != "recipe":
+                continue
+            status = row.get("status")
+            if status == "failed":
+                skipped += 1
+                continue
+            if status == "partial":
+                partial += 1
+            payload = row.get("payload") or {}
+            serializer = payload.get("serializer")
+            try:
+                ir = RecipeIR.from_payload(
+                    payload,
+                    station=stations.get(serializer) if isinstance(serializer, str) else None,
+                )
+            except ValueError:
+                skipped += 1
+                continue
+            unparsed.update(ir.unparsed)
+            provenance = row.get("prov") or {}
+            parsed.append((ir, str(provenance.get("file") or "")))
+    except FactRowError as exc:
+        raise RecipeFactError(str(exc)) from exc
 
     outputs = frozenset(ir.result_id for ir, _ in parsed if ir.result_id)
     by_output: dict[str, list[Recipe]] = {}

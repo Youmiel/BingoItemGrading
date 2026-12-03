@@ -88,6 +88,15 @@ class PathOptions:
     keep_roots: bool = field(default=default_of("keep_roots"))
     rankdir: str = field(default=default_of("rankdir"))
 
+    # 渲染样式。不是用户旋钮（不进 `PARAMS`）：本项目的图沿用紧凑布局、
+    # 矩形规则节点与 target 沉底，这三项是 `datapack_canon.render.dot` 读取的
+    # 样式开关，默认值即 RecipeAnalysis 的经典样式。
+    compact: bool = True
+    rule_shape: str = "box"
+    item_ellipse: bool = True
+    target_sink: bool = True
+    edge_constraint: bool = True
+
     def __post_init__(self) -> None:
         if self.rankdir not in RANKDIRS:
             raise ValueError(f"rankdir 必须是 {RANKDIRS} 之一，收到 {self.rankdir!r}")

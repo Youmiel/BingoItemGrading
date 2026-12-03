@@ -113,9 +113,17 @@ def _trade(
         trained = _villager_level_capability(
             ctx, result, once_caps, profession, level
         )
-        if trained:
-            requires.append(Requirement(trained, 1.0, MODE_ONCE))
-            detail = f"{detail}（需村民 {level} 级）"
+        # **造不出来也必须挂上前置**。等级不会凭空出现：`capability:` 在图上
+        # 没有产出动作时，引擎会把这条交易判成不可达、整条路线被丢掉，
+        # 而不是悄悄按低等级的价格算。
+        #
+        # 早先写成 `if trained:`，于是「4→5 级这一级怎么刷都不够经验」的
+        # 职业（armorer：两条报价 15 XP × 3 次 = 90 < 100）被静默降级——
+        # `diamond_helmet` 按 1 级价 127 TU 出现在全库表里，而把它养到 4 级
+        # 本身就要 84 个绿宝石。机制侧的错误不能靠「路线看着还行」蒙混过去。
+        trained = trained or f"capability:villager:{profession}/{level}"
+        requires.append(Requirement(trained, 1.0, MODE_ONCE))
+        detail = f"{detail}（需村民 {level} 级）"
     return Action(
         action_id=f"trade:{_short(subject)}:{_short(record.item)}:{_short(offer.get('trade') or '')}",
         item=record.item,
@@ -338,8 +346,13 @@ def _emit_training_actions(
 ) -> int:
     """为「升到 `prev + 1` 级」按每条报价造一条动作，返回造了几条。
 
-    一条报价刷不完档差时（`max_uses` 不够），把剩下部分交给下一条报价，
-    使每条动作都是「完整升一级」的独立方案，引擎直接比总价。
+    **每条动作都必须独立升完一级**：一条报价刷满 `max_uses` 仍不够 `delta_xp`
+    时直接跳过，不与其他报价拼成一条。理由是「拼」会把两张报价的库存当成
+    同一次补货，而 `max_uses` 是**每次补货**的上限——拼起来等于凭空多了一次
+    补货额度。原版各职业本级报价几乎都能单独升一级，所以这条约束平时看不见；
+    模组加了新报价后就会出现「怎么刷都差一点」的职业（armorer 4→5：
+    15 XP × 3 次 × 2 条 = 90 < 100），那时必须认「升不上去」，
+    由 `_trade` 把这条交易判成不可达，而不是编一条够数的路径。
 
     `gives` 是绿宝石的报价（卖货）记**负**需求：卖出去换来的绿宝石正好
     抵扣这一级的开销。净额为负（赚了）就丢掉——模型不支持负成本，

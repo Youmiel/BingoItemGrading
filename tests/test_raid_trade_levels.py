@@ -191,3 +191,32 @@ def test_low_level_trade_has_no_level_cost(ctx: CaseContext) -> None:
     assert [req.item for req in trade.requires if req.mode == "per_use"] == [
         "minecraft:emerald"
     ]
+
+
+@needs_data
+def test_unclimbable_level_still_requires_the_level(ctx: CaseContext) -> None:
+    """升不上去的等级不能静默省略。
+
+    armorer 4→5 级要 100 XP，而 4 级两条报价（`xp=15`、`max_uses=3`）合计只有
+    90——一条报价都升不满一级，所以**造不出** `capability:villager:armorer/5`。
+    这时交易仍然要挂上这个前置：图上没有产出它的动作，引擎会把交易判成不可达，
+    而不是按 1 级的价格把钻石头盔算成 127 TU（养到 4 级本身要 84 个绿宝石）。
+    """
+    built = actions.build(ctx, "minecraft:diamond_helmet")
+    trades = [
+        action
+        for action in built.bundle.actions
+        if action.action_id.startswith("trade:armorer/5")
+        and action.item == "minecraft:diamond_helmet"
+    ]
+    assert trades, "armorer/5 应当有钻石头盔报价"
+    once = {req.item for req in trades[0].requires if req.mode == "once"}
+    assert "capability:villager:armorer/5" in once, f"缺等级前置：{once}"
+    # 该等级确实升不上去：整图上任何一个动作都不产出它。
+    produced = {
+        action.item
+        for action in built.bundle.actions
+        if action.item.startswith("capability:villager:armorer/")
+    }
+    assert "capability:villager:armorer/5" not in produced, sorted(produced)
+    assert "capability:villager:armorer/4" in produced, "前 4 级应当照常造得出"

@@ -238,7 +238,7 @@ SPECS: dict[str, Spec] = {
     ),
 }
 
-# 工位随机任务的 id，与模组 TimingMeter.TASKS 一一对应。
+# 测试间随机任务的 id，与模组 TimingMeter.TASKS 一一对应。
 # 每轮由 /tmark next 写 task_begin:<id>，完成时写 task_end:<id>。
 # kill 也在这张表里，但它量的是「击杀一只怪」，直接记为 KILL_SECONDS，
 # 所以不在这里重复登记一遍。
@@ -264,7 +264,7 @@ for _tid in TASK_IDS:
         "pair",
         f"task_begin:{_tid}",
         f"task_end:{_tid}",
-        note="工位随机任务：抽到 -> 完成（含 3 秒倒数之后）",
+        note="测试间随机任务：抽到 -> 完成（含 3 秒倒数之后）",
     )
 
 

@@ -4,6 +4,20 @@ Minecraft Bingo 地形包物品固有难度评分。给定一个地形包的可�
 
 分数描述的是物品在地形包下的固有难度，与 Bingo 卡无关；卡是下游产物。
 
+## 相关项目
+
+- `BingoItemGrading`：本仓库。基于 RecipeAnalysis 的可达性图与 WorldGenStatsCollector 的世界统计，把获取方式展开成动作图，给每个动作配时间代价（TU），求解整次成本，输出每件物品的 0–30 固有难度分。
+- `RecipeAnalysis`：解析指定版本的服务端 jar 与反编译源码，判定每件物品能否获取、经由什么。用 datagen 与编译取值主类拿到运行时常量，再在原版数据包上做可达性搜索，输出 `reachability.jsonl`，不可达的给可复算归因。
+- `WorldGenStatsCollector`：采集真实世界的生成统计，包括矿石与方块密度、群系斑块、结构间距、岩浆湖。自动装配 Fabric 服务端，用 Chunky 预生成区块后直接读 region 文件统计，不靠理论推算。
+- `DatapackCanon`：RA 与 BIG 共用的语法层。把原版与地形包 overlay 两套数据包方言归一成同一种解析结果，并提供上游产物的路径契约。纯 Python 包，两边各以可编辑方式安装，代码只有一份。
+- `TimingMeasurements`：测量玩家实际做一件事要多久，给出 `gamedata.py` 里的秒数与倍率。模组按 tick 记录事件，数据包提供标准场景并自动判定终点，真人实跑 n≥30，用 bootstrap 出均值与置信区间。
+
+必要程度分三档：
+
+- 运行时依赖：`DatapackCanon` 不装，RecipeAnalysis 与 WorldGenStatsCollector 都跑不起来。
+- 同步时依赖：RecipeAnalysis 与 WGSC 只在 `bg data sync` / `bg data ingest` 时被读取，日常运行读 `data/` 自持的快照。
+- 追溯时依赖：TimingMeasurements 只在查某个秒数的依据时需要，不参与任何日常命令。
+
 ## 当前范围
 
 已实现：
@@ -16,7 +30,7 @@ Minecraft Bingo 地形包物品固有难度评分。给定一个地形包的可�
 - 难度表与直方图：任意物品从来源索引自动拼动作图，求解出主路线、备选段与整次成本，输出整次成本（TU）与直方图；直方图横轴是整次成本的对数箱，每箱一根柱、三个维度堆叠。
 - 路线合成图：`bg plan --graph-out` 把前几条路线画成 DOT/SVG/HTML；图是 RecipeAnalysis 那套 item / rule 二分结构（矩形=物品、菱形=动作），渲染层直接复用它的 `PathGraph` + `build_dot`。target 的候选来源里成本最低的那条标红，其余按与最优路线的成本比由浓到浅。**成本与调用次数按整次调用口径**（与 `bg grade` 同一份递归）：不可分割的动作写「整次调用 = 52.22 TU」（多趟写「整次调用 ×12」），不会出现「调用 0.54 次」。
 
-世界统计由两个平行项目产出：`RecipeAnalysis`（可达性图、配方 IR、原版静态数据）与 `WorldGenStatsCollector`（地形包与世界统计）。它们的**源码目录位置可配**（见下文「外部数据」），产物由 `bg data sync` 复制进 `data/`。`data/stats/<pack_version>/` 是采集侧一次运行的加工结果（含 `target.json`：种子、地形包哈希、jar 哈希），`26.3` 只是当前目录名。
+两个上游项目的**源码目录位置可配**（见下文「外部数据」），产物由 `bg data sync` 复制进 `data/`。`data/stats/<pack_version>/` 是采集侧一次运行的加工结果（含 `target.json`：种子、地形包哈希、jar 哈希），`26.3` 只是当前目录名。
 
 `data/stats/<pack_version>/` 存成三个文件：`meta.json`（布局版本、去重后的 `note` / `derived_from` / `provenance`）、`spatial.jsonl`（可回退的空间测量）、`facts.jsonl`（按名字精确连接的命名事实）。结构、矿石、斑块、方块密度与战利品期望均已覆盖；敲对生物密度无法从静态存档测得，改由刷怪规则事实推出。
 
@@ -129,18 +143,26 @@ bg observe --item minecraft:iron_pickaxe --table --pack-version 26.3
 
 ## 数据流
 
+```mermaid
+flowchart LR
+    RA["RecipeAnalysis<br/>graph.json · facts"] -->|"data sync"| uroot["data/upstream/#lt;pack#gt;/"]
+    WGS["WorldGenStatsCollector<br/>一次统计运行"] -->|"data sync"| uroot
+    uroot -->|"index sources"| srcidx["source_index.jsonl"]
+    uroot -->|"index slots"| slots["slots.jsonl"]
+    srcidx -->|"index slots"| slots
+    srcidx -->|"index actions"| actions["actions.jsonl"]
+    uroot -->|"data ingest"| snap["data/stats/#lt;pack#gt;/<br/>spatial.jsonl · facts.jsonl"]
+    snap -->|"stat"| value["值 + 命中的行 + 回退层数"]
+    knowledge["data/knowledge/*.toml"] -->|"plan"| costagg["代价聚合<br/>TU / 亮度 / 等级"]
+    snap -->|"plan"| costagg
+    actions -->|"grade"| gradetable["难度表<br/>TU / 分数 / 可信度"]
+    actions -->|"plan"| costagg
+    TM["TimingMeasurements"] -->|"实测回填"| gamedata["gamedata.py<br/>秒数与倍率"]
+    gamedata -->|"成本系数"| actions
+    strategies["strategies/"] -.->|"未实现"| pathnode["path_node / edge"]
 ```
-上游工作目录 ──data sync──→ data/upstream/<pack>/（manifest 校验）
-                                          │
-上游 graph.json ──index sources──→ source_index.jsonl ──┐
-                                                         ├─index slots──→ slots.jsonl
-上游配方规则  ─────────────────────────────────────────┘
-source_index.jsonl ──index actions──→ actions.jsonl ──grade──→ 难度表（TU / 分数 / 可信度）
-收集侧 stats/<run>/ ──data ingest──→ data/stats/<pack>/（spatial.jsonl / facts.jsonl）
-spatial.jsonl ──stat──→ 值 + 命中的行 + 回退层数
-data/knowledge/*.toml + stats ──plan──→ 代价聚合（TU / 亮度 / 等级）
-strategies/ ──（未实现）──→ path_node / edge
-```
+
+`data/upstream/` 是所有上游产物的落地点：`bg data sync` 把 RecipeAnalysis 的 `graph.json`、配方规则与 WorldGenStatsCollector 的一次统计运行复制进来，之后各阶段只读这份副本，不再访问上游源码目录。
 
 ## 目录
 

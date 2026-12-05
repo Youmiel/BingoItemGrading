@@ -169,8 +169,8 @@ WITHER_FIGHT_SECONDS = 60.0
 # 到龙蛋进背包，含末地祭坛 4 个水晶的摆放与复活读秒，不含搭桥——搭桥不由这段
 # 承担，其成本由「塔路」项单独出。
 #
-# **分三段**（同一批 n=6 的 `mark:` 点位，三段之和恰好 365.0，见
-# `ref/TimingMeasurements/timing-constants-plan.md` §「龙战四段」里的原始四段）：
+# **分三段**（同一批 n=6 的 `mark:` 点位，三段之和恰好 365.0，见配套仓库
+# `TimingMeasurements/docs/timing-constants-plan.md` §「龙战四段」里的原始四段）：
 #
 # | 段 | 窗口 | 均值 |
 # |---|---|---:|

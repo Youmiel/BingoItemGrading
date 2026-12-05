@@ -10,14 +10,14 @@ flowchart TB
         A3["loot/tables · loot/expect<br/>战利品期望"]
         A2["stats/importers<br/>统计行导入<br/>worldgen（ores · exposure · biomes · structures · world）<br/>structure · trade · spawn · loot · ore_stats"]
         A4["stats/model · store · resolver<br/>行模型与读写"]
-        W1[("data/stats/&lt;pack&gt;/meta.json<br/>快照元数据")]
+        W1[("data/stats/#lt;pack#gt;/meta.json<br/>快照元数据")]
         W2[("spatial.jsonl<br/>空间测量 · 可回退")]
         W3[("facts.jsonl<br/>命名事实 · 精确连接")]
         A5["sources/graph<br/>读上游图"]
         A5b["classify · closure · placement<br/>exposure · knowledge · routes<br/>分类 · 闭包 · 路线"]
         A6["sources/drops · template_items<br/>掉落索引"]
         A8["sources/index<br/>来源索引构建"]
-        W4[("build/&lt;pack&gt;/source_index.jsonl<br/>来源索引")]
+        W4[("build/#lt;pack#gt;/source_index.jsonl<br/>来源索引")]
     end
     A3 -->|"每次触发的期望"| A2
     A2 -->|"统计行"| A4
@@ -37,7 +37,7 @@ flowchart TB
         A10["sources/constructs<br/>构造表"]
         C1["sources/actions/*<br/>来源转动作<br/>build（_HANDLERS）<br/>blocks · capabilities · crops · loot<br/>mobs · structures · trade · transmute"]
         C5["sources/actionsets<br/>动作集合"]
-        W5[("build/&lt;pack&gt;/actions.jsonl<br/>动作图")]
+        W5[("build/#lt;pack#gt;/actions.jsonl<br/>动作图")]
     end
     A7 -->|"配方折算"| C2
     A7 -->|"配方折算"| C1

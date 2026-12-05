@@ -7,7 +7,7 @@
   `d` 是该玩家距**上一次任意** TM 事件的 tick 数，所以**不能**当同类事件间隔用
   ——本脚本一律用 `t` 排序后自己求差。
 
-回填用的是**均值**（模型对时间求和，见 timing-constants-plan.md §1），
+回填用的是**均值**（模型对时间求和，见 `TimingMeasurements/docs/timing-constants-plan.md` §1），
 中位数与 IQR 只作参考：右偏分布上中位数必然偏低。
 
 用法：
@@ -33,7 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_RUN = ROOT / "ref" / "TimingMeasurements" / "fabric-timer" / "run"
+# TimingMeasurements 与仓库并排克隆时的默认位置，可用 --csv / --log 覆盖。
+DEFAULT_RUN = ROOT.parent / "TimingMeasurements" / "run"
 DEFAULT_CSV = DEFAULT_RUN / "tmeter.csv"
 DEFAULT_LOG = DEFAULT_RUN / "logs" / "latest.log"
 

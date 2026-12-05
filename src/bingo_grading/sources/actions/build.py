@@ -151,14 +151,42 @@ def build(
     #
     # 不能在第 2 步里直接 visit 交易的 wants：那会把「谁被谁当费用」的传递闭包
     # 全展开一遍（实测 pytest 跑不完）。这里只补**确实缺口**的那几个，数量极小。
-    # 限轮数是因为 `visit` 只认更浅的深度，理论上补完就收敛，但不愿依赖这一点。
-    for _round in range(3):
+    #
+    # 补齐二：**有来源记录、却从没展开过**的前置。
+    #
+    # 「无生产者」只覆盖了一半情况。另一半是「有生产者，但不是自己那条来源」：
+    # `minecraft:emerald` 会被几十个 loot 动作当附带产出，因此**不满足**
+    # `missing_prereqs`，永远不会 `visit(emerald, 0)`，它自己的交易来源
+    # （50 条 `trade:`）于是一条都建不出来。
+    #
+    # 症状：同一件物品，`bg plan` 现场构建 752 条动作 / 630.00 TU，
+    # `bg grade` 读全图子图 2047 条 / 196.59 TU——两份图根本不是一回事。
+    #
+    # 判据用 `depth_of`（`visit` 结束时写入），它记的正是「这个物品展开过没有」。
+    # 只补**已经被别的动作当费用提到**的物品，所以范围是目标的反向可达集，
+    # 不是全库。
+    #
+    # 两个补偿互相喂料（补展开会带出新的无生产者前置，反之亦然），所以放在
+    # 同一个循环里迭代到稳定。限轮数只是防御：`visit` 只认更浅的深度，
+    # 理论上必然收敛。
+    for _round in range(12):
+        changed = False
         result.settle_prereqs()
-        missing = sorted(result.missing_prereqs)
-        if not missing:
-            break
-        for name in missing:
+        for name in sorted(result.missing_prereqs):
             visit(name, 0)
+            changed = True
+        required = {
+            requirement.item
+            for action in result.bundle.actions
+            for requirement in action.requires
+            if requirement.item in by_item and requirement.item not in depth_of
+        }
+        for name in sorted(required):
+            visit(name, 0)
+            changed = True
+        if not changed:
+            break
+
     result.settle_coverage()
     result.settle_prereqs()
     return result

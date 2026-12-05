@@ -108,6 +108,7 @@ flowchart TB
   - 统计行：`loot/expect` 算每次触发的期望，`stats/importers` 产出统计行，`stats/model` 校验行形状，`store` 落成三个文件。
   - 来源索引：`sources/graph` 给出 `Rule` / `Graph`，`classify`、`closure`、`placement` 建立在它之上，`exposure` 与 `knowledge` 合成 `routes`，`drops` 与 `template_items` 提供掉落索引，三者汇入 `sources/index`。
 - 阶段③的入口依赖阶段②的两份产物：`case/context` 读统计快照，`actions/build` 读来源记录，`recipes/facts` 与 `tags` 提供配方折算。
+- `actions/build::visit` 的展开范围是**目标的反向可达集**：配方输入直接递归，之后再把「已被别的动作当前置、自己有来源记录却没展开过」的物品补一遍，迭代到稳定。少这一步，交易对价那类前置（`minecraft:emerald`）会因为「已经有 loot 附带产出」而不被当作缺口，它自己的交易来源一条都建不出来，`bg plan` 与 `bg grade` 就会对同一件物品给出两个答案（实测 `chainmail_boots` 630.00 vs 196.59）。补的是反向可达集而非全库，所以 `bg index actions` 的全库产物逐字节不变。
 - 阶段③内部：`case/context` 到 `case/sources` 再到 `actions/build`；`gamedata` 提供标定值，`sources/constructs` 的能力成本也取自它。
 - 阶段③对④只有类型依赖（`Action` / `Requirement`），没有运行期数据依赖。
 - 阶段④内部：`plan/actions` 是底层类型，`tiers`、`supply`、`requires` 建立在它之上，`solve` 汇总三者。

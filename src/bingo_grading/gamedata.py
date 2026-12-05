@@ -195,16 +195,33 @@ DRAGON_TOTAL_SECONDS = 365.0
 # 「把龙打死」= 准备 + 龙战。捡蛋不算——那是龙蛋自己的最后一步。
 DRAGON_SLAIN_SECONDS = DRAGON_PREP_SECONDS + DRAGON_FIGHT_SECONDS
 
-# 一个游戏日（白天 10 分钟 + 夜晚 10 分钟）。两处用到它：
+# 一个游戏日（白天 10 分钟 + 夜晚 10 分钟）。三处用到它：
 #
 # - **猫的晨间礼物**：只有「玩家睡觉后」的一次抽奖机会，所以周期是一整天。
 #   多人服不会一起睡（一天一次）；单人能靠早睡快一点，但晚上还要打怪，
 #   做不到「13 分钟睡一觉」，按 20 分钟计。
 # - **幻翼刷新**：玩家连续 3 天没睡之后，才开始在夜里刷。
+# - **村民补货**：`TRADE_RESTOCK_PER_DAY` 用完额度后要等一个游戏日。
 SECONDS_PER_GAME_DAY = 1200.0
 
 # 猫送礼的周期：一个游戏日一次抽奖。
 CAT_GIFT_SECONDS = SECONDS_PER_GAME_DAY
+
+# 一条村民报价**每天**能成交几次 = `max_uses × 这个数`。
+#
+# 机制：村民在自己的工作站点上班时补货，**每天最多两次**
+# （wiki Trading §Trades：「they restock their offers, up to twice per day」）。
+# 所以初始库存 + 两次补货，一天能成交 `2 × max_uses` 次；再用完就得等下一
+# 个游戏日（`SECONDS_PER_GAME_DAY`）。
+#
+# 为什么必须建这一层：`armorer/4` 只有两条报价（8/14 绿宝石换钻石靴/护腿，
+# `xp=15`、`max_uses=3`），一天最多 6 次 = 90 经验，而 4→5 要 100 经验。
+# 缺的 10 点只能靠第二天补货，也就是**必须**有跨天的定价；否则 5 级永远打不通
+# （曾经记成「缺升到 5 级的交易报价」，其实报价齐全，缺的是补货轮次）。
+#
+# **等待按整段串行计**：模型不做并行，等补货的这段时间不抵扣别的任务。这与人
+# 们建模猫礼物 / 幻翼 / 海龟蛋的方式一致（都是「等游戏推进」全额进成本）。
+TRADE_RESTOCK_PER_DAY = 2
 
 # 幻翼开始刷新前，玩家要连续不睡几个游戏日（vanilla 是第 3 天开始）。
 PHANTOM_DAYS_WITHOUT_SLEEP = 3
@@ -438,6 +455,26 @@ BUCKET_FILL_SECONDS = 2.0
 # 和 `CAST_SECONDS_PER_BLOCK` 同一类：改它就是改游戏规则，不是调参。
 # 每次交易给多少经验由数据给（`trade_offer` 的 `offer["xp"]`）。
 VILLAGER_LEVEL_XP = (0.0, 0.0, 10.0, 70.0, 150.0, 250.0)
+
+# 每级解锁几条**随机抽取**的报价（Java 版）。
+#
+# 每一级从该级的报价池里抽这么多个槽位；池比它大时，抽到的才是这条村民能给的
+# （wiki Trading §Level：「If a level has a pool of more than two trades, the
+# two offered trades are chosen randomly from the set」）。
+#
+# 影响两件事，方向相反：
+#
+# - **升级不受影响**：池里每条报价都有经验、都能升，抽哪几个都能升级。
+# - **买指定物品要碰运气**：这条报价被抽中的概率是 `槽位数 / 池大小`，
+#   所以期望要养 `池大小 / 槽位数` 个村民。重投只能靠换村民——
+#
+#   1 级可以白嫖：没交易过的村民拆掉工作站点再放回去会重新抽报价
+#   （wiki：「a villager with no experience resets its trades periodically」），
+#   而「开始交易」正是锁定报价的那个动作，所以 1 级不需要额外村民。
+#   2 级往上不行：升到那一级必须先交易过，报价那时已经锁死
+#   （「Once a player trades with a villager, the villager keeps its
+#   profession permanently and locks in the offered trades」）。
+VILLAGER_TRADE_SLOTS = 2
 
 # 树脂农场：夜里打一只被 creaking heart 护着的嘎枝，heart 会在相连的苍白橡木
 # 原木侧面长出树脂团方块。

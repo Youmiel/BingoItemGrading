@@ -51,66 +51,46 @@ def _trade(
     if not offers:
         result.uncovered[f"报价里没有该物品:{subject}"] += 1
         return None
-    offer = max(offers, key=lambda item: item["gives"].get("count", 1))
-    gives = offer["gives"]
-    amount = float(gives.get("count", 1))
-    # 对价有两处：`wants`（主槽位）与 `additional_wants`（第二槽位）。
-    # 附魔书的报价就是「绿宝石 + 书」，只读 `wants` 会把书这项丢掉。
-    entries = _want_entries(offer.get("wants")) + _want_entries(
-        offer.get("additional_wants")
-    )
-    wants = [
-        (entry["id"], float(entry["count"]))
-        for entry in entries
-        # 数量为 0 的对价是「卖货换绿宝石」那条路的残留（`gives` 记负需求，
-        # 抵扣到 0 之后剩一行空需求）。`Requirement` 要求用量为正，
-        # 不滤掉会在全库构建时直接抛 `ActionError`。
-        if float(entry.get("count") or 0) > 0
-    ]
-    # 但**数量 0 也可能是价格没解出来**：附魔书那条报价上游给的是
-    # `{"count": 0, "id": "minecraft:emerald"}`，真实价格由
-    # `enchant_randomly` 的附魔决定（vanilla 是 5–64，随附魔等级浮动），
-    # 数据里根本没有数值。这种情况不能当「免费」，也不能猜一个数，
-    # 只能记账并让路线缺席。
-    unpriced = sorted(
-        {
-            entry["id"]
-            for entry in entries
-            if not float(entry.get("count") or 0) > 0 and entry.get("id")
-        }
-    )
-    if not wants:
-        result.uncovered[
-            f"报价无对价:{subject}" + (f"（缺数量：{'、'.join(unpriced)}）" if unpriced else "")
-        ] += 1
-        return None
-    if unpriced:
-        # 有对价解不出数量（附魔书的绿宝石就是这种）：只算另一半会给出
-        # 「一本书换一本附魔书」的错价，比缺席更糟。记账并让路线缺席。
-        result.uncovered[f"报价对价不完整:{subject}:{'、'.join(unpriced)}"] += 1
-        return None
+
     profession = matched.split(":")[-1].split("/")[0]
     level = _trade_level(matched)
+    # 每级只解锁 `VILLAGER_TRADE_SLOTS` 个槽位；池比它大时，这一条是**抽到才有**
+    # 的报价，所以要按「期望养几个村民」放大村民数（见 `gamedata` 的常量注释）。
+    #
+    # 1 级不用放大：还没交易过的村民拆掉工作站点会重新抽报价，
+    # 而「开始交易」才是锁定报价的动作。2 级往上不行——升到那一级必须先交易过。
+    pool = _all_offers_for(ctx, matched)
+    pool_size = len({str(o.get("trade") or i) for i, o in enumerate(pool)})
+    if level > 1 and pool_size > gamedata.VILLAGER_TRADE_SLOTS:
+        villagers = pool_size / gamedata.VILLAGER_TRADE_SLOTS
+    else:
+        villagers = 1.0
     if profession == WANDERING_TRADER:
         # 流浪商人不是结构，没有「去哪找」的间距可查——他是随机遭遇。
         # 前置故意不造来源动作，路线会被引擎判为不可达（并可在 `skipped` 里看到），
         # 而不是被伪装成「去趟村庄就有」。数据接上了，缺的是「遭遇频率」建模。
         cap = WANDERING_TRADER_CAP
         where = "流浪商人"
+        # 9 条报价固定（2 收 + 2 特殊卖 + 5 普通卖），但具体是哪 9 条是随机的，
+        # 而且没有「重新抽」的机制可用（他每 3 天来一次、位置随机）。
+        villagers = 1.0
     else:
         cap = _ensure_capability(
             ctx, result, once_caps, "minecraft:villages", route="surface"
         )
         where = f"村庄的 {_short(subject)}"
-    requires = [Requirement(name, qty, MODE_PER_USE) for name, qty in wants]
-    if cap:
-        requires.append(Requirement(cap, 1.0, MODE_ONCE))
-    detail = "、".join(f"{qty:g}×{_short(name)}" for name, qty in wants)
+    # 等级门槛对所有报价相同，只造一次（`_villager_level_capability` 自带去重）。
+    trained: str | None = None
     if level > 1:
         # 等级门槛单独造一条动作（见 `_villager_level_capability()`），
         # 挂在 `once` 上：升到 4 级只付一次，买第 2、3 个末影珍珠不再重付。
         # 不能并进 `per_use` —— 那等于每买一件都重新养一遍村民。
-        trained = _villager_level_capability(
+        #
+        # **村民数量要跟着等级门槛一起放大**：`capability:villager:<职业>/<级>`
+        # 本来就把「养一个村民到这一级」算进了成本，所以 qty=villagers 是
+        # 「养 villagers 个这样的村民」。两者不能各写一半（只放大村庄前置、
+        # 不放大等级能力，会让高等级物品反而更便宜）。
+        base = _villager_level_capability(
             ctx, result, once_caps, profession, level
         )
         # **造不出来也必须挂上前置**。等级不会凭空出现：`capability:` 在图上
@@ -121,26 +101,109 @@ def _trade(
         # 职业（armorer：两条报价 15 XP × 3 次 = 90 < 100）被静默降级——
         # `diamond_helmet` 按 1 级价 127 TU 出现在全库表里，而把它养到 4 级
         # 本身就要 84 个绿宝石。机制侧的错误不能靠「路线看着还行」蒙混过去。
-        trained = trained or f"capability:villager:{profession}/{level}"
-        requires.append(Requirement(trained, 1.0, MODE_ONCE))
-        detail = f"{detail}（需村民 {level} 级）"
-    return Action(
-        action_id=f"trade:{_short(subject)}:{_short(record.item)}:{_short(offer.get('trade') or '')}",
-        item=record.item,
-        cost=seconds(gamedata.TRADE_SECONDS),
-        yields={record.item: amount},
-        requires=tuple(requires),
-        label=f"跟{where}换：{detail} → {amount:g} 个",
-        source=f"trade_offer:{subject}",
-    )
+        #
+        # 现在 4→5 已经造得出来：`_emit_training_actions` 按
+        # `TRADE_RESTOCK_PER_DAY` 允许跨天补货，差的 10 点经验落在第二天。
+        # 仍保留 `or ...` 兜底：万一某职业连一条报价都没有，不能让路线悄悄
+        # 按低等级价成交。
+        trained = base or f"capability:villager:{profession}/{level}"
+
+    # **每条报价各造一条动作**，由引擎比价挑最便宜的。
+    #
+    # 早先写成 `max(offers, key=lambda o: o["gives"]["count"])` 只留一条，
+    # 而 13 组多报价全是「卖货换绿宝石」、`gives.count` 全是 1，`max()` 并列时
+    # 取数据第一行——等于按文件顺序随便挑一条，其余静默丢弃。实测 `farmer/1`
+    # 因此选中「15 甜菜根」（844 TU），而最便宜的「26 马铃薯」只要 53 TU，差 15.8 倍；
+    # 绿宝石是所有交易的核心货币，这条错价会传导到全部靠交易获取的物品。
+    #
+    # 与 `_emit_training_actions` 的口径一致：那里也是每条报价一条动作。
+    built: list[Action] = []
+    for offer in sorted(offers, key=lambda item: str(item.get("trade") or "")):
+        gives = offer.get("gives") or {}
+        amount = float(gives.get("count", 1))
+        # 对价有两处：`wants`（主槽位）与 `additional_wants`（第二槽位）。
+        # 附魔书的报价就是「绿宝石 + 书」，只读 `wants` 会把书这项丢掉。
+        entries = _want_entries(offer.get("wants")) + _want_entries(
+            offer.get("additional_wants")
+        )
+        wants = [
+            (entry["id"], float(entry["count"]))
+            for entry in entries
+            # 数量为 0 的对价是「卖货换绿宝石」那条路的残留（`gives` 记负需求，
+            # 抵扣到 0 之后剩一行空需求）。`Requirement` 要求用量为正，
+            # 不滤掉会在全库构建时直接抛 `ActionError`。
+            if float(entry.get("count") or 0) > 0
+        ]
+        # 但**数量 0 也可能是价格没解出来**：附魔书那条报价上游给的是
+        # `{"count": 0, "id": "minecraft:emerald"}`，真实价格由
+        # `enchant_randomly` 的附魔决定（vanilla 是 5–64，随附魔等级浮动），
+        # 数据里根本没有数值。这种情况不能当「免费」，也不能猜一个数，
+        # 只能记账并让这条报价缺席（同组其它报价照样可用）。
+        unpriced = sorted(
+            {
+                entry["id"]
+                for entry in entries
+                if not float(entry.get("count") or 0) > 0 and entry.get("id")
+            }
+        )
+        trade_id = str(offer.get("trade") or "")
+        if not wants:
+            result.uncovered[
+                f"报价无对价:{subject}"
+                + (f"（缺数量：{'、'.join(unpriced)}）" if unpriced else "")
+            ] += 1
+            continue
+        if unpriced:
+            # 有对价解不出数量（附魔书的绿宝石就是这种）：只算另一半会给出
+            # 「一本书换一本附魔书」的错价，比缺席更糟。记账并跳过这条报价。
+            result.uncovered[f"报价对价不完整:{subject}:{'、'.join(unpriced)}"] += 1
+            continue
+        requires = [Requirement(name, qty, MODE_PER_USE) for name, qty in wants]
+        if cap:
+            requires.append(Requirement(cap, villagers, MODE_ONCE))
+        if trained:
+            requires.append(Requirement(trained, villagers, MODE_ONCE))
+        detail = "、".join(f"{qty:g}×{_short(name)}" for name, qty in wants)
+        if villagers > 1:
+            detail = f"{detail}（要养 {villagers:g} 个村民才碰到这条报价）"
+        if trained:
+            detail = f"{detail}（需村民 {level} 级）"
+        # `max_uses` 是**一批库存**的上限。养了 `villagers` 个村民就有这么多份库存，
+        # 所以容量跟着村民数放大——两者是乘法关系，不是二选一：
+        # 「这个村民身上有没有这条报价」看村民数，「它还能给你几件」看 `max_uses`。
+        stock = offer.get("max_uses")
+        stock = int(stock) if isinstance(stock, (int, float)) and stock > 0 else 1
+        built.append(
+            Action(
+                action_id=(
+                    f"trade:{_short(subject)}:{_short(record.item)}:"
+                    f"{_short(trade_id)}"
+                ),
+                item=record.item,
+                cost=seconds(gamedata.TRADE_SECONDS),
+                yields={record.item: amount},
+                capacity=stock * villagers,
+                requires=tuple(requires),
+                label=f"跟{where}换：{detail} → {amount:g} 个",
+                source=f"trade_offer:{subject}",
+            )
+        )
+    if not built:
+        return None
+    # 其余报价直接发进图里；返回第一条给调用方（`visit` 还会再 emit 一次，
+    # `emit` 按「ID + 物品」去重，重复的那条会被跳过并记账）。
+    result.emit(*built[1:])
+    return built[0]
 
 
 
 # 村民升级需要的交易次数。Minecraft 的经验机制很难离线算，这里不做经验建模，
 # 只保留一个可核对的上界：**每级只交易一次就升下一级**。
 # 实际 1→2 级要 2 次交易，所以这是**下界**（偏乐观），真实代价只会更高。
-TRADES_PER_LEVEL = 1
-
+#
+# 上界本身已经不用了：`_emit_training_actions` 按 `max_uses × TRADE_RESTOCK_PER_DAY`
+# 算每天能成交几次，不够就等下一个游戏日。「交易一次就升级」那种乐观口径
+# 只在没有经验数据时需要，而现在数据侧一律补全（`DEFAULT_XP`）。
 
 
 def _trade_level(subject: str) -> int:
@@ -156,6 +219,24 @@ def _trade_level(subject: str) -> int:
 
 
 
+def _offer_level(trade_id: str, *, default: int) -> int:
+    """报价 id 里的等级：`minecraft:armorer/3/diamond_emerald` → 3。
+
+    升到高级时可能用低等级的报价（升级保留旧报价），标签要写对是那一级的，
+    否则读图的人会以为用了本级那条。取不到就用 `default`（本级）。
+
+    **命名空间可省略**：`trade` 字段有时带 `minecraft:`、有时只是一个裸路径
+    （测试与手写数据都不带）。用 `split(":")[-1]` 而不是 `partition(":")[2]`
+    ——后者在没有冒号时给空串，会把 `butcher/2/...` 误判成「本级」。
+    """
+    rest = str(trade_id).split(":")[-1]
+    segs = rest.split("/")
+    if len(segs) >= 2 and segs[1].isdigit():
+        return int(segs[1])
+    return default
+
+
+
 def _all_offers_for(ctx: CaseContext, subject: str) -> list[dict]:
     """某职业/等级的全部报价（不限物品）。"""
     for row in ctx.store.rows.values():
@@ -166,25 +247,32 @@ def _all_offers_for(ctx: CaseContext, subject: str) -> list[dict]:
 
 
 
-def _lightest_offer(offers: list[dict]) -> dict | None:
-    """该级里用来「升级」的那一条报价：优先绿宝石对价，其次对价件数。
+def _offers_up_to(ctx: CaseContext, profession: str, level: int) -> list[dict]:
+    """升到 `level` 级时**手上所有**报价：1..level 级全都能用。
 
-    只在**没有经验数据**时用作兜底。有 `xp` 时走 `_level_trades()`。
+    升级会保留旧报价（wiki Trading §Level：「gaining up to two new trades
+    **while retaining its existing trades**」），所以 4 级村民的交易界面里
+    1~4 级的报价同时存在，额度也各自独立（`max_uses` 是按报价算的）。
 
-    不单纯按件数挑是因为不同对价的量级差很远：牧师 3 级既能「4 个绿宝石换萤石」
-    也能「2 个兔子脚换绿宝石」，按件数会挑兔子脚（2 件 < 4 件），而兔子脚
-    在模型里 16 TU 一个、绿宝石只要 3 TU——件数少不等于便宜。
+    这一条不是细节，它决定了「要不要跨天等补货」。`armorer` 4→5 需要 100
+    经验，4 级两条报价（15 XP、3 次）一天只够 90；但 3 级那条
+    `diamond_emerald` 是 20 XP、12 次额度，升到 4 级只用了 4 次，剩下 8 次
+    足够 4→5 用 5 次——**完全不用等**。只看本级报价会凭空多出一天（1200 TU）。
+
+    同一报价只留一次（按 `trade` 去重）：不同等级理论上不会重名，但共享报价
+    组（`smith/*`）会同时挂在 toolsmith 与 weaponsmith 上，去重能挡住重复生成
+    同 `action_id` 的动作。
     """
-    usable = [offer for offer in offers if offer.get("wants")]
-    if not usable:
-        return None
-
-    def rank(offer: dict) -> tuple[int, float]:
-        wants = offer.get("wants") or ()
-        emerald_only = all(entry.get("id") == "minecraft:emerald" for entry in wants)
-        return (0 if emerald_only else 1, sum(float(e.get("count", 1)) for e in wants))
-
-    return min(usable, key=rank)
+    out: list[dict] = []
+    seen: set[str] = set()
+    for prev in range(1, level + 1):
+        for offer in _all_offers_for(ctx, f"minecraft:{profession}/{prev}"):
+            key = str(offer.get("trade") or f"{prev}:{id(offer)}")
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(offer)
+    return out
 
 
 
@@ -194,105 +282,6 @@ def _xp_at(level: int) -> float:
     if level < 0:
         return 0.0
     return table[level] if level < len(table) else table[-1]
-
-
-
-def _climb_rank(offer: dict) -> tuple[int, float, float]:
-    """升级用哪条报价：先看能不能用绿宝石付，再看每次给多少经验，最后看对价件数。
-
-    先按「每次经验多」排是为了少交易几次；同经验时才比件数。
-    「绿宝石优先」的理由同 `_lightest_offer()`：它在模型里来源稳定、单价低，
-    而「拿兔子脚换绿宝石」这类报价的对价常常比绿宝石本身还贵。
-    """
-    wants = offer.get("wants") or ()
-    emerald_only = all(entry.get("id") == "minecraft:emerald" for entry in wants)
-    return (
-        0 if emerald_only else 1,
-        -float(offer.get("xp") or 0.0),
-        sum(float(entry.get("count", 1)) for entry in wants),
-    )
-
-
-
-def _level_trades(
-    offers: list[dict], delta_xp: float
-) -> tuple[list[tuple[dict, int]], float]:
-    """凑够 `delta_xp` 要成交哪几次：`([(报价, 次数)], 还差多少经验)`。
-
-    每条报价有交易次数上限（`max_uses`，通常 12 或 16），刷满了就得换下一条。
-    按 `_climb_rank()` 的顺序贪心吃满，直到攒够经验或报价用尽。
-
-    还剩经验（第二项 > 0）说明这一级靠现有报价升不上去，调用方要记成缺口。
-    """
-    ranked = [
-        offer
-        for offer in offers
-        if isinstance(offer.get("xp"), (int, float))
-        and float(offer["xp"]) > 0
-        and offer.get("wants")
-    ]
-    ranked.sort(key=_climb_rank)
-    out: list[tuple[dict, int]] = []
-    remaining = delta_xp
-    for offer in ranked:
-        if remaining <= 1e-9:
-            break
-        per = float(offer["xp"])
-        need = int(math.ceil(remaining / per - 1e-9))
-        cap = offer.get("max_uses")
-        cap = int(cap) if isinstance(cap, (int, float)) and cap > 0 else need
-        trades = min(need, cap)
-        if trades <= 0:
-            continue
-        out.append((offer, trades))
-        remaining -= trades * per
-    return out, max(0.0, remaining)
-
-
-
-def _level_climb(
-    ctx: CaseContext,
-    result: GraphActions,
-    profession: str,
-    level: int,
-    item: str,
-) -> tuple[dict[str, float], str] | None:
-    """升到 `level` 级要付的对价：`({物品: 数量}, 人读说明)`。
-
-    **已由 `_villager_level_capability()` 取代**，保留给需要「一次性总账」的调用方。
-
-    交易**按等级解锁**，所以要一级一级攒经验：每级反复用**该级**的报价成交，
-    攒够 `VILLAGER_LEVEL_XP` 的档差就升一级。每次成交给多少经验由数据给
-    （`trade_offer` 的 `offer["xp"]`），交易次数受 `max_uses` 限制。
-    """
-    if level <= 1:
-        return None
-    totals: dict[str, float] = {}
-    parts: list[str] = []
-    for prev in range(1, level):
-        delta = _xp_at(prev + 1) - _xp_at(prev)
-        offers = _all_offers_for(ctx, f"minecraft:{profession}/{prev}")
-        plan, short = _level_trades(offers, delta)
-        if not plan:
-            # 没有经验数据：退回「交易一次就升级」的旧口径。
-            pick = _lightest_offer(offers)
-            plan = [(pick, TRADES_PER_LEVEL)] if pick is not None else []
-        elif short > 1e-9:
-            result.uncovered[
-                f"村民升 {prev}→{prev + 1} 级还差 {short:g} 经验（报价次数上限不够）"
-            ] += 1
-        for offer, trades in plan:
-            for entry in offer.get("wants") or ():
-                name = entry.get("id")
-                if not isinstance(name, str) or name == item:
-                    continue
-                qty = float(entry.get("count", 1)) * trades
-                # 同一件东西在多个等级都要时合并，否则会被算成两次采购。
-                totals[name] = totals.get(name, 0.0) + qty
-                parts.append(f"{qty:g}×{_short(name)}")
-    if not totals:
-        return None
-    return totals, " + ".join(parts)
 
 
 
@@ -324,10 +313,13 @@ def _villager_level_capability(
             continue
         delta = _xp_at(prev + 1) - _xp_at(prev)
         previous = _villager_level_capability(ctx, result, once_caps, profession, prev)
-        offers = _all_offers_for(ctx, f"minecraft:{profession}/{prev}")
+        # 1..prev 级的报价全都能用（升级保留旧报价），所以低等级没刷完的额度
+        # 可以直接拿来升这一级，不必等补货。
+        offers = _offers_up_to(ctx, profession, prev)
         made = _emit_training_actions(ctx, result, prev, delta, offers, need, previous)
         if not made:
-            # 没有任何可用报价：能力造不出来，路线应当因不可达被标出。
+            # 连一条报价都没有（**不是**次数不够——次数不够现在靠跨天补货解决）：
+            # 能力造不出来，路线应当因不可达被标出。
             result.uncovered[f"缺升到 {prev + 1} 级的交易报价:{profession}"] += 1
             return None
         once_caps.add(need)
@@ -346,13 +338,28 @@ def _emit_training_actions(
 ) -> int:
     """为「升到 `prev + 1` 级」按每条报价造一条动作，返回造了几条。
 
-    **每条动作都必须独立升完一级**：一条报价刷满 `max_uses` 仍不够 `delta_xp`
-    时直接跳过，不与其他报价拼成一条。理由是「拼」会把两张报价的库存当成
-    同一次补货，而 `max_uses` 是**每次补货**的上限——拼起来等于凭空多了一次
-    补货额度。原版各职业本级报价几乎都能单独升一级，所以这条约束平时看不见；
-    模组加了新报价后就会出现「怎么刷都差一点」的职业（armorer 4→5：
-    15 XP × 3 次 × 2 条 = 90 < 100），那时必须认「升不上去」，
-    由 `_trade` 把这条交易判成不可达，而不是编一条够数的路径。
+    **每条动作独立升完一级**，但允许跨天补货：一条报价每天能成交
+    `max_uses × TRADE_RESTOCK_PER_DAY` 次（村民在工作站点每天补货两次），
+    不够的部分按整游戏日付等待时间，而不是把几张报价拼成一次（`max_uses`
+    是**每次补货**的上限，拼起来等于凭空多一次补货额度）。
+
+    ## 额度是整条链共享的
+
+    升级会保留旧报价，所以一条报价会被好几个等级拿去升级（例如 2 级的
+    `emerald_cooked_chicken` 既能把村民送到 3 级，也能送 4、5 级）。额度
+    按报价算，**不是按等级算**：一条链上同一报价的成交次数会累加。
+
+    图是串行的（每一级只挂在上一级的 `capability:villager:*` 上），所以
+    「这条报价在别的等级用了多少」确实是路径属性；单条动作看不到别人怎么选。
+    这里按**最坏预扣**处理：假设该报价在它解锁后的每一个更早等级都用
+    「最少必要次数」，先扣掉这些额度，剩下的才归本次调用。
+
+    这一条对 `butcher` / `shepherd` 是**实质性的**：它们的最省材料链在
+    2→3、3→4、4→5 三步都用同一条 5 XP 报价（`max_uses=16`，每天 32 次），
+    单步看 12 / 16 / 20 都没超，累计 48 次却超了——不扣就会漏掉整整一天。
+
+    保守的方向是有意的：宁可多算一天，也不要让模型给出一条当天做不完、
+    却按当天计价的链。
 
     `gives` 是绿宝石的报价（卖货）记**负**需求：卖出去换来的绿宝石正好
     抵扣这一级的开销。净额为负（赚了）就丢掉——模型不支持负成本，
@@ -368,14 +375,30 @@ def _emit_training_actions(
     used = 0
     for offer in usable:
         per = float(offer["xp"])
-        need = int(math.ceil(delta_xp / per - 1e-9))
-        cap = offer.get("max_uses")
-        cap = int(cap) if isinstance(cap, (int, float)) and cap > 0 else need
-        trades = min(need, cap)
+        # 要成交几次才够一级。**不按 `max_uses` 截断**：补货让同一报价每天
+        # 刷新，真正的上限是「每天 max_uses × TRADE_RESTOCK_PER_DAY 次」，
+        # 超出部分付等待时间。
+        trades = int(math.ceil(delta_xp / per - 1e-9))
         if trades <= 0:
             continue
-        if trades * per < delta_xp - 1e-9:
-            continue  # 这条报价刷满也不够升一级，跳过；由别的报价承担
+        stock = offer.get("max_uses")
+        stock = int(stock) if isinstance(stock, (int, float)) and stock > 0 else trades
+        per_day = max(1, stock * gamedata.TRADE_RESTOCK_PER_DAY)
+        trade_id = str(offer.get("trade") or "")
+        offer_level = _offer_level(trade_id, default=prev)
+        # 额度是整个村民共享的：这条报价从解锁那一级起，每个更早等级都会拿它
+        # 升级，先按「最少必要次数」预扣。取不到报价等级（没有 trade 字段）时
+        # `offer_level` 退成本级，预扣为 0 —— 退化成旧的单步口径。
+        prior = 0
+        for earlier in range(max(1, offer_level), prev):
+            step_xp = _xp_at(earlier + 1) - _xp_at(earlier)
+            prior += int(math.ceil(step_xp / per - 1e-9))
+        # 天数按「累计成交次数 ÷ 每日额度」算，**不是**「本级次数 ÷ 每日额度」：
+        # 前面的等级已经把当天的一部分额度吃掉了。写成 `ceil(prior+per_day)`
+        # 这种形式，`prior` 跨过好几个补货周期时也不会低估。
+        days = max(1, int(math.ceil((prior + trades) / per_day - 1e-9)))
+        # 跨天的那几天要等村民补货，按一个完整游戏日计。
+        wait = (days - 1) * gamedata.SECONDS_PER_GAME_DAY
         totals: dict[str, float] = {}
         parts: list[str] = []
         for entry in offer.get("wants") or ():
@@ -391,24 +414,37 @@ def _emit_training_actions(
             totals["minecraft:emerald"] = totals.get("minecraft:emerald", 0.0) - earned
             parts.append(f"卖出得 {earned:g}×绿宝石")
         requires = [
-            Requirement(name, qty, MODE_ONCE)
+            # 升级对价是**消耗品**，走 `per_use`——与购买动作 `_trade()` 收对价、
+            # 以及 `crops.py` 收种子 / `mobs.py` 收桶的口径一致。
+            #
+            # 写成 `once` 会被 `plan/whole.py::dedupe_once_costs` 按物品名去重：
+            # 一条链上 4 级升级各要一批绿宝石（8 / 10 / 8 / 12），后两批会被
+            # 前面同名那批「认领」而记 0，少算一半材料。`once` 的语义是
+            # 「同一把镐 / 同一趟村庄只付一次」，材料不共享，不能占这个便宜。
+            Requirement(name, qty, MODE_PER_USE)
             for name, qty in totals.items()
             if qty > 1e-9
         ]
         if previous:
+            # 等级能力是**一次性状态**（升上去就一直有），这才是 `once`。
             requires.append(Requirement(previous, 1.0, MODE_ONCE))
-        trade_id = offer.get("trade") or f"{prev}"
         result.emit(
             Action(
                 action_id=f"train:{prev + 1}:{_short(trade_id)}",
                 item=capability,
-                cost=seconds(gamedata.TRADE_SECONDS),
+                cost=seconds(gamedata.TRADE_SECONDS) + wait,
                 yields={capability: 1.0},
                 requires=tuple(requires),
                 label=(
-                    f"把村民养到 {prev + 1} 级：{prev} 级成交 {trades} 次"
+                    f"把村民养到 {prev + 1} 级：用 {offer_level} 级报价成交 {trades} 次"
                     f"（每次 {per:g} 经验，需 {delta_xp:g}）"
                     + (f"；{' + '.join(parts)}" if parts else "")
+                    + (
+                        f"；该报价前几级已占用 {prior}/{per_day} 次额度"
+                        if prior
+                        else ""
+                    )
+                    + (f"；等 {days - 1} 天补货（每天 {per_day} 次）" if days > 1 else "")
                 ),
                 source="trade_offer:level_xp",
             )

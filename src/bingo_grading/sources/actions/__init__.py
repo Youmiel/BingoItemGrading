@@ -42,10 +42,15 @@ from .common import (
 )
 from .graph import GraphActions
 from .transmute import WATER_SOURCE, WATER_SOURCE_ACTION, WEAKEST_TOOL
-from .trade import TRADES_PER_LEVEL, TRADE_ALIASES
+from .trade import TRADE_ALIASES
 
-# 交易规则的白盒测试直接盯这三个函数；放在门面上，测试就不必依赖内部布局。
-from .trade import _level_trades, _trade_candidates, _xp_at  # noqa: F401
+# 交易规则的白盒测试直接盯这几个函数；放在门面上，测试就不必依赖内部布局。
+from .trade import (  # noqa: F401
+    _emit_training_actions,
+    _trade_candidates,
+    _villager_level_capability,
+    _xp_at,
+)
 
 __all__ = [
     "BINDING_PREFIX",
@@ -59,7 +64,6 @@ __all__ = [
     "NodeTable",
     "RESIN_SOURCES",
     "SMELT_SERIALIZERS",
-    "TRADES_PER_LEVEL",
     "TRADE_ALIASES",
     "WANDERING_TRADER",
     "WANDERING_TRADER_CAP",

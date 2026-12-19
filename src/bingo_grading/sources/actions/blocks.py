@@ -37,9 +37,7 @@ def _sweep_tables(
     只针对**已经沿配方链走到的物品**，不额外引入新目标，避免把图撞大。
     """
     mapping = _structure_maps()
-    for row in ctx.store.rows.values():
-        if row.stat_type != "loot_expectation":
-            continue
+    for row in ctx.store.of_type("loot_expectation"):
         subject = row.subject
         if f"loot:{_short(subject)}" in result._ids:
             continue

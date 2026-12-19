@@ -83,3 +83,20 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         if any(marker.name == "skipif" for marker in item.iter_markers()):
             item.add_marker(pytest.mark.integration)
 
+
+
+@pytest.fixture(scope="session")
+def snapshot_26_3():
+    """进程内共享只读快照，修改数据的测试须自行创建 store。"""
+    from bingo_grading import paths
+    from bingo_grading.stats import store
+
+    return store.load(paths.STATS_ROOT / "26.3")
+
+
+@pytest.fixture(scope="module")
+def ctx(snapshot_26_3):
+    """每个测试模块独立持有装配缓存和说明。"""
+    from bingo_grading.case.context import CaseContext
+
+    return CaseContext(store=snapshot_26_3)

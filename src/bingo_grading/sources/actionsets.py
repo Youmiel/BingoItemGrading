@@ -168,8 +168,8 @@ class GraphFile:
         return subgraph(self.actionset, target)
 
 
-def subgraph(actionset: ActionSet, target: str) -> ActionSet:
-    """反向可达：产出 `target` 的动作，加上它们前置的动作。"""
+def subgraph(actionset: ActionSet, target: str, *extra: str) -> ActionSet:
+    """反向可达：产出任一目标的动作，加上它们前置的动作。"""
     producers: dict[str, list] = {}
     for action in actionset.actions:
         for item in action.yields:
@@ -177,7 +177,7 @@ def subgraph(actionset: ActionSet, target: str) -> ActionSet:
     keep: list = []
     seen_actions: set[str] = set()
     seen_items: set[str] = set()
-    frontier = [target]
+    frontier = [*reversed(extra), target]
     while frontier:
         item = frontier.pop()
         if item in seen_items:

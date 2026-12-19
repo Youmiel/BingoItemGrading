@@ -326,6 +326,7 @@ class EnchantmentCatalog:
         is_book: bool,
         pool_ids: tuple[str, ...],
         enchantable: int,
+        available_by_level: dict[int, list[tuple[str, int]]] | None = None,
     ) -> list[str]:
         """一次 `EnchantmentHelper.selectEnchantment`。返回被选中的附魔 ID 列表。
 
@@ -346,7 +347,12 @@ class EnchantmentCatalog:
         )
         span = (rng.random() + rng.random() - 1.0) * 0.15
         value = max(1, int(math.floor(value + value * span + 0.5)))
-        available = self._available(value, item_id, is_book, pool_ids)
+        # 同一轮分布采样中，候选池只取决于调整后的等级。后续过滤创建新列表。
+        available = available_by_level.get(value) if available_by_level is not None else None
+        if available is None:
+            available = self._available(value, item_id, is_book, pool_ids)
+            if available_by_level is not None:
+                available_by_level[value] = available
         results: list[tuple[str, int]] = []
         if available:
             results.append(self._weighted_pick(available, rng))
@@ -411,6 +417,7 @@ class EnchantmentCatalog:
         rng = random.Random(zlib.crc32(seed_material.encode("utf-8")))
         success = 0
         counts: dict[str, int] = {}
+        available_by_level: dict[int, list[tuple[str, int]]] = {}
         for _ in range(max(1, int(trials))):
             if callable(cost):
                 trial_cost = cost(rng)
@@ -419,7 +426,7 @@ class EnchantmentCatalog:
             else:
                 trial_cost = cost
             picked = self._select_once(
-                rng, trial_cost, item_id, is_book, pool_ids, enchantable
+                rng, trial_cost, item_id, is_book, pool_ids, enchantable, available_by_level
             )
             if picked:
                 success += 1

@@ -30,9 +30,7 @@ class MobsMixin:
         if cached is not None:
             return cached
         index: dict[str, dict[str, dict]] = {}
-        for row in self.store.rows.values():
-            if row.stat_type != "mob_spawn":
-                continue
+        for row in self.store.of_type("mob_spawn"):
             condition = (row.condition or "").strip()
             if not condition.startswith("holder="):
                 continue
@@ -153,8 +151,6 @@ class MobsMixin:
         这里原样返回，选哪条由调用方按代价决定。
         """
         subject = f"minecraft:{profession}/{level}"
-        for row in self.store.rows.values():
-            if row.stat_type != "trade_offer" or row.subject != subject:
-                continue
+        for row in self.store.of("trade_offer", subject):
             return list(row.value.get("offers") or []), f"trade_offer:{subject}"
         return None

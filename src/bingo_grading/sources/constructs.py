@@ -44,7 +44,10 @@ capability:igniter
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cache
+from types import MappingProxyType
 
 from bingo_grading import enchantments as _enchantments
 from bingo_grading import gamedata
@@ -382,11 +385,14 @@ def _silk_source_constructs() -> list[Construct]:
 
 SILK_BOOK = _enchantments.SILK_BOOK_CAPABILITY
 
-ENCHANT_CONSTRUCTS: tuple[Construct, ...] = (
-    (_enchanting_setup_construct(),)
-    + tuple(_silk_need_constructs())
-    + tuple(_silk_source_constructs())
-)
+
+@cache
+def _enchants() -> tuple[Construct, ...]:
+    return (
+        (_enchanting_setup_construct(),)
+        + tuple(_silk_need_constructs())
+        + tuple(_silk_source_constructs())
+    )
 
 
 def silk_need_for_block(block: str, *, pack: str | None = None) -> str:
@@ -595,24 +601,36 @@ def smelt_fuel_constructs() -> tuple[Construct, ...]:
     return tuple(out)
 
 
-CONSTRUCTS: tuple[Construct, ...] = (
-    NETHER_CONSTRUCTS
-    + END_CONSTRUCTS
-    + WITHER_CONSTRUCTS
-    + BUCKET_CONSTRUCTS
-    + SNIFFER_CONSTRUCTS
-    + ENCHANT_CONSTRUCTS
-    + (CASTING,)
-    + smelt_fuel_constructs()
-)
+@cache
+def _constructs() -> tuple[Construct, ...]:
+    return (
+        NETHER_CONSTRUCTS
+        + END_CONSTRUCTS
+        + WITHER_CONSTRUCTS
+        + BUCKET_CONSTRUCTS
+        + SNIFFER_CONSTRUCTS
+        + _enchants()
+        + (CASTING,)
+        + smelt_fuel_constructs()
+    )
 
 
-def by_product() -> dict[str, list[Construct]]:
+def __getattr__(name: str):
+    """兼容已有常量的导入；读落盘图时无需运行附魔模拟。"""
+    if name == "ENCHANT_CONSTRUCTS":
+        return _enchants()
+    if name == "CONSTRUCTS":
+        return _constructs()
+    raise AttributeError(name)
+
+
+@cache
+def by_product() -> Mapping[str, tuple[Construct, ...]]:
     """产出（能力或物品）→ 产出它的构造。"""
     index: dict[str, list[Construct]] = {}
-    for construct in CONSTRUCTS:
+    for construct in _constructs():
         index.setdefault(construct.product, []).append(construct)
-    return index
+    return MappingProxyType({k: tuple(v) for k, v in index.items()})
 
 
 def placeholder_prefix(name: str) -> str | None:

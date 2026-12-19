@@ -21,7 +21,7 @@ from collections import deque
 
 from ..plan.actions import is_discrete
 from ..plan.explain import MAX_DEPTH, PathTree, Step, has_cycle
-from ..plan.whole import to_step_tree, whole_choice
+from ..plan.whole import branch_choices, dedupe_once_costs, to_step_tree, whole_choice
 from .colors import HIGHLIGHT_COLOR, cost_cap, route_color, route_ink
 from .path_graph import PathGraph
 from .style import short
@@ -611,6 +611,7 @@ def _expand_upstream(
     cyclic = SKIP_CYCLIC
     costly = SKIP_COSTLY
     by_id = {action.action_id: action for action in actionset.actions}
+    best_memo = {}
 
     def enqueue(step: Step, ratio: float, stack: frozenset[str]) -> None:
         for child in step.children:
@@ -635,46 +636,24 @@ def _expand_upstream(
         # 候选来源与主路线一样按**整次调用**口径比价：连续松弛会给出
         # 「调用 1.36 次」这种不存在的次数，画出来的倍数也不可信。
         used_ids = {seg.action_id for seg in curve.covering(need)}
+        action_ids = [seg.action_id for seg in curve.segments if seg.action_id not in used_ids]
+        if not action_ids:
+            continue
         best_choice = whole_choice(
-            actionset, solved.curves, item, need, memo={}, actions_by_id=by_id
+            actionset, solved.curves, item, need, memo=best_memo, actions_by_id=by_id
         )
         if best_choice.cost is None or best_choice.cost <= 0:
             continue
         best_local = best_choice.cost
 
-        def only(segment) -> frozenset[str]:
-            """只允许这一段作顶层来源，其余段全部排除。"""
-            return frozenset(
-                other.action_id
-                for other in curve.segments
-                if other.action_id != segment.action_id
-            )
-
-        scored: list[tuple[float, str]] = []
-        for seg in curve.segments:
-            if seg.action_id in used_ids:
-                continue
-            single = whole_choice(
-                actionset,
-                solved.curves,
-                item,
-                need,
-                seen=stack,
-                memo={},
-                actions_by_id=by_id,
-                exclude=only(seg),
-            )
-            if single.cost is None:
-                # 依赖回到自己的来源画出来只剩一个悬空节点；记为「依赖自己」，
-                # 让「还有 N 条候选」的 tooltip 说清楚原因，而不是静默丢弃。
-                skipped.setdefault(item, []).append(
-                    (seg.action_id, math.inf, cyclic)
-                )
-                continue
-            scored.append((single.cost, seg.action_id))
-        scored.sort(key=lambda entry: entry[0])
-        if branches > 0:
-            scored = scored[: branches - 1]
+        # 分支数允许按第 K 名的实价剪枝。阈值和节点预算隐藏的来源仍须
+        # 显示准确倍数，所以只在下方跳过它们的展示树和后续展开。
+        scored, blocked = branch_choices(
+            actionset, solved.curves, item, need, seen=stack, actions_by_id=by_id,
+            action_ids=action_ids, limit=max(0, branches - 1),
+        )
+        if blocked:
+            skipped.setdefault(item, []).extend((aid, math.inf, cyclic) for aid in blocked)
 
         def local_ratio_of(cost: float) -> float:
             return max(1.0, cost / best_local) if best_local > 0 else 1.0
@@ -683,35 +662,17 @@ def _expand_upstream(
         # 放宽阈值，至少留一条真实来源，贵也总比没有来源强。
         need_a_source = not _has_drawn_source(graph, item)
 
-        for index, (cost, action_id) in enumerate(scored):
+        for index, (cost, raw) in enumerate(scored):
             local_ratio = local_ratio_of(cost)
             if (ratio_limit and local_ratio > ratio_limit and not need_a_source) or (
                 max_nodes and len(graph.nodes) >= max_nodes
             ):
                 skipped.setdefault(item, []).extend(
-                    (rest_action, local_ratio_of(rest_cost), costly)
+                    (rest_action.action_id, local_ratio_of(rest_cost), costly)
                     for rest_cost, rest_action in scored[index:]
                 )
                 break
-            segment = next(
-                (seg for seg in curve.segments if seg.action_id == action_id), None
-            )
-            if segment is None:
-                continue
-            choice = whole_choice(
-                actionset,
-                solved.curves,
-                item,
-                need,
-                seen=stack,
-                memo={},
-                actions_by_id=by_id,
-                want_children=True,
-                exclude=only(segment),
-            )
-            if choice.cost is None:
-                continue
-            step = to_step_tree(choice, depth=depth)
+            step = to_step_tree(dedupe_once_costs(raw), depth=depth)
             emit(step, local_ratio, best=False)
             need_a_source = False
             enqueue(step, local_ratio, stack)

@@ -135,9 +135,7 @@ class ContentMixin:
                 variant_to_set[variant] = set_id
         mob_name = mob.split(":", 1)[-1]
         values: dict[str, dict[str, float]] = {}
-        for row in self.store.rows.values():
-            if row.stat_type != "structure_content":
-                continue
+        for row in self.store.of_type("structure_content"):
             set_id = variant_to_set.get(row.subject)
             if set_id is None:
                 continue
@@ -187,9 +185,7 @@ class ContentMixin:
             return None
         dimension = dimension or self.dimension
         values: dict[str, float] = {}
-        for row in self.store.rows.values():
-            if row.stat_type != "structure_content":
-                continue
+        for row in self.store.of_type("structure_content"):
             if row.subject not in members:
                 continue
             if row.dimension not in ("", dimension):
@@ -246,12 +242,8 @@ class ContentMixin:
             return None
 
         structure_row = None
-        for row in self.store.rows.values():
-            if (
-                row.stat_type == "structure_density"
-                and row.subject == structure_set
-                and row.dimension == dimension
-            ):
+        for row in self.store.of("structure_density", structure_set):
+            if row.dimension == dimension:
                 structure_row = row
                 break
         if structure_row is None:
@@ -298,9 +290,7 @@ class ContentMixin:
         dimension = dimension or self.dimension
         order = ("template", "measured") if source == "auto" else (source,)
         for wanted in order:
-            for row in self.store.rows.values():
-                if row.stat_type != "structure_content" or row.subject != subject:
-                    continue
+            for row in self.store.of("structure_content", subject):
                 if (row.value.get("source") or "") != wanted:
                     continue
                 if wanted == "measured" and row.dimension != dimension:

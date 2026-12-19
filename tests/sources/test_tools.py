@@ -23,11 +23,6 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
-
-
-@pytest.fixture(scope="module")
 def toolchain(ctx: CaseContext) -> ActionBundle:
     """铁镐的工具链：配方 → 木棍 → 木板 → 原木，叶子用采集动作兜底。"""
     bundle = ActionBundle(label="toolchain")

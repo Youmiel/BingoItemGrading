@@ -22,11 +22,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
-
-
 def test_gold_ore_needs_iron_pickaxe(ctx: CaseContext) -> None:
     found = ctx.harvest_tool("minecraft:gold_ore")
     assert found is not None

@@ -8,9 +8,8 @@ import math
 import sys
 from pathlib import Path
 
-from pathlib import Path
 from ..case.context import CaseContext, CaseError
-from ..plan import PlanError, SolveError, SupplyError, TierError
+from ..plan import PlanError, SolveError, Solved, SupplyError, TierError
 from ..plan import solve as solve_plan
 from .. import grade as grade_module
 from .. import histogram as histogram_module
@@ -19,6 +18,7 @@ from ..sources import actionsets
 from ..sources import graph as graph_module
 from ..sources import index as source_index
 
+from .grade_cache import GradeCache, Price
 from .common import _close, _progress, _write_console, index_path, print_json, stats_path
 
 
@@ -108,14 +108,14 @@ def _build_and_write(
     index_path: Path,
     path: Path,
     digest: str,
-) -> dict:
+) -> tuple[dict, Solved]:
     built, items, counts = _build_whole_graph(ctx, args, index_path)
     actionset = built.actionset()
     bar = _progress(1, "求解全库图")
     # 方案 A：与 `bg plan` 一致使用 Pareto 剪枝。
     solved = solve_plan(actionset, items[0], 1.0, prune_dominated=True)
     _close(bar)
-    return actionsets.write(
+    header = actionsets.write(
         path,
         actionset,
         pack=args.pack_version,
@@ -126,13 +126,23 @@ def _build_and_write(
         no_action_items=built.no_action_items,
         missing_prereqs=dict(built.missing_prereqs),
     )
+    return header, solved
 
+
+def _load_context(args: argparse.Namespace) -> CaseContext:
+    path = stats_path(args.pack_version, args.stats)
+    if getattr(args, "stats_index", False):
+        from ..stats import indexed
+
+        index = actionsets.default_path(args.pack_version).with_name("stats.bgidx")
+        return CaseContext(store=indexed.load(path, index), dimension=args.dimension)
+    return CaseContext.load(path, dimension=args.dimension)
 
 
 def _graph_file(
-    ctx: CaseContext, args: argparse.Namespace, index_path: Path
-) -> actionsets.GraphFile:
-    """读落盘的全图；`--rebuild` 时先重建。"""
+    args: argparse.Namespace, index_path: Path, *, build_missing: bool = False
+) -> tuple[actionsets.GraphFile, Solved | None]:
+    """读落盘全图。如果本次建图，连同已求好的曲线一起返回。"""
     path = Path(args.actions) if getattr(args, "actions", None) else (
         actionsets.default_path(args.pack_version)
     )
@@ -141,9 +151,14 @@ def _graph_file(
         index_path=index_path,
         stats_path=stats_path(args.pack_version, args.stats),
     )
-    if getattr(args, "rebuild", False):
-        _build_and_write(ctx, args, index_path, path, digest)
-    return actionsets.read(path, expect_digest=digest)
+    if not getattr(args, "rebuild", False):
+        try:
+            return actionsets.read(path, expect_digest=digest), None
+        except actionsets.ActionsFileMissing:
+            if not build_missing:
+                raise
+    _, solved = _build_and_write(_load_context(args), args, index_path, path, digest)
+    return actionsets.read(path, expect_digest=digest), solved
 
 
 
@@ -155,23 +170,23 @@ def _rows_from_curves(
     args: argparse.Namespace,
     *,
     bar=None,
+    prices: dict[str, Price] | None = None,
 ):
     """在一份已求解的曲线上逐件取整次成本。单件与全库共用这一处。"""
-    uncovered = graph.uncovered
+    gaps = grade_module.GapCounts.of(graph.uncovered)
     counts = graph.sources
-    # 只共享 `action_id` 索引（几千条，逐件重建纯属浪费）。
-    # **不共享 `memo`**：`best_whole_cost` 的 `seen` 是防环用的，某个物品在
-    # 宽松 `seen` 下算出的价会被严格链路的物品复用，环上的物品因此偏悲观——
-    # 实测 `waxed_copper_door` 单件 9.79、共享 memo 后 301.35。
+    # 整次求解器只缓存已定价的状态。同一张图和曲线只建一次索引与搜索表。
+    memo = {}
     by_id = {action.action_id: action for action in actionset.actions}
-    rows = []
-    for name in items:
+
+    def quote(name: str) -> Price:
         whole, action_id, label, spread = grade_module.best_whole_cost(
             actionset,
             solved.curves,
             name,
             args.count,
             actions_by_id=by_id,
+            memo=memo,
         )
         curve = solved.curve_of(name)
         try:
@@ -182,19 +197,35 @@ def _rows_from_curves(
             amortised = curve.cost(args.count)
         except SupplyError:
             amortised = math.inf
+        return Price(
+            amortised if math.isfinite(amortised) else None,
+            whole,
+            action_id or ("" if segment is None else segment.action_id),
+            label or ("" if segment is None else segment.label),
+            spread,
+            len(curve.segments),
+        )
+
+    rows = []
+    for name in items:
+        price = prices.get(name) if prices is not None else None
+        if price is None:
+            price = quote(name)
+            if prices is not None:
+                prices[name] = price
         rows.append(
             grade_module.row_of(
                 item=name,
-                cost=amortised if math.isfinite(amortised) else None,
-                whole_cost=whole,
-                feasible=whole is not None,
-                route=action_id or ("" if segment is None else segment.action_id),
-                route_label=label or ("" if segment is None else segment.label),
+                cost=price.cost,
+                whole_cost=price.whole,
+                feasible=price.whole is not None,
+                route=price.route,
+                route_label=price.label,
                 sources=counts.get(name, 0),
-                uncovered=uncovered,
-                segments=len(curve.segments),
+                uncovered=gaps,
+                segments=price.segments,
                 demand=args.count,
-                variance=spread,
+                variance=price.variance,
             )
         )
         if bar is not None:
@@ -205,35 +236,31 @@ def _rows_from_curves(
 
 
 def _grade_solved(
-    graph: actionsets.GraphFile, items: list[str], args: argparse.Namespace
+    graph: actionsets.GraphFile, items: list[str], args: argparse.Namespace,
+    *, solved: Solved | None = None,
 ) -> list:
-    """多件清单：整图求一次曲线，再逐件取价。
-
-    子图求解每件约 1.5 秒，整图一次约 6 秒；清单超过
-    `grade_module.JOINT_THRESHOLD` 件时整图更省。两条路径数值相同
-    （见 `test_actionsets`）。
-    """
-    bar = _progress(1, "求解")
-    solved = solve_plan(
-        graph.actionset,
-        items[0],
-        args.count,
-        prune_dominated=True,
-    )
-    _close(bar)
-    bar = _progress(len(items), "取整次成本")
-    rows = _rows_from_curves(graph, graph.actionset, solved, items, args, bar=bar)
-    _close(bar)
+    """重建后可直接取价，否则对清单的反向可达并集只求一次。"""
+    if solved is not None and args.count > 0:
+        subset = graph.actionset
+    else:
+        subset = actionsets.subgraph(graph.actionset, *items)
+        try:
+            solved = solve_plan(subset, items[0], args.count, prune_dominated=True)
+        except (PlanError, SupplyError, TierError, SolveError):
+            # 某条不合法的来源不能让其它目标一并失去结果。
+            return [_grade_one(graph, name, args) for name in items]
+    rows = _rows_from_curves(graph, subset, solved, items, args)
+    # 保留单件诊断（目标不存在、容量不足等）。这些异常项单独验证。
+    for i, row in enumerate(rows):
+        if row.cost_tu is None and len(items) <= grade_module.JOINT_THRESHOLD:
+            rows[i] = _grade_one(graph, items[i], args)
     return rows
-
 
 
 def _grade_one(graph: actionsets.GraphFile, item: str, args: argparse.Namespace):
     """在落盘的全图里取一件物品的难度。单件失败不影响整张表。
 
-    求解用目标自己的子图（反向可达），`budget` 用落盘值：全图 4481 条动作
-    一次求解约 5 秒，单件查询不该付这个代价；而层数固定、无关动作对目标
-    曲线没有贡献，裁掉不改变结果。
+    只保留目标的反向可达子图。
     """
     subset = graph.subgraph(item)
     if not subset.actions:
@@ -268,6 +295,7 @@ def _grade_one(graph: actionsets.GraphFile, item: str, args: argparse.Namespace)
         return grade_module.row_of(
             item=item,
             cost=None,
+            whole_cost=None,
             feasible=False,
             route="",
             route_label="求不出可行路线",
@@ -289,27 +317,14 @@ def _grade_together(
     金锭 4.48、铁锭 8.95，所以「钻石 + 金锭 + 铁锭」跑两趟就够，
     而不是 11.38 + 5.69 + 0.72。共用前置（村庄、末地门）也只收一次。
     """
-    built = None
-    for item in items:
-        try:
-            one = source_actions.build(
-                ctx,
-                item,
-                pack=args.pack_version,
-                index_path=Path(args.index) if args.index else None,
-            )
-        except (CaseError, PlanError, SupplyError, TierError) as exc:
-            print_json({"error": f"{item} 拼不出动作图：{exc}"})
-            return 1
-        if built is None:
-            built = one
-            continue
-        # 组合图要让每件物品的来源都在图里：把后一件的动作并进来。
-        for action in one.bundle.actions:
-            built.emit(action)
-        for key, count in one.uncovered.items():
-            built.uncovered[key] += count
-    assert built is not None
+    try:
+        built = source_actions.build(
+            ctx, items[0], extra_targets=items[1:], pack=args.pack_version,
+            index_path=Path(args.index) if args.index else None,
+        )
+    except (CaseError, PlanError, SupplyError, TierError) as exc:
+        print_json({"error": f"组合拼不出动作图：{exc}"})
+        return 1
     aset = built.actionset()
     demands = {item: args.count for item in items}
     # `curves` 必须是真曲线：`best_bundle` 的前置定价走 `plan/whole.py`，
@@ -322,10 +337,12 @@ def _grade_together(
     # 对照：逐件各求一次整次成本，加起来
     separate = 0.0
     breakdown: list[dict] = []
+    # 逐件比较只需要各自的整次价格，目标变化不影响曲线。
+    by_id = {a.action_id: a for a in aset.actions}
+    memo = {}
     for item in items:
-        solved = solve_plan(aset, item, args.count)
         cost, action_id, label, _spread = grade_module.best_whole_cost(
-            aset, solved.curves, item, args.count
+            aset, bundled.curves, item, args.count, actions_by_id=by_id, memo=memo
         )
         breakdown.append(
             {
@@ -456,13 +473,11 @@ def _emit_histogram(rows, actionset, solved, args: argparse.Namespace) -> dict:
 
 
 
-def _grade_all(ctx: CaseContext, args: argparse.Namespace) -> int:
+def _grade_all(args: argparse.Namespace) -> int:
     """全库联合计算：读落盘动作图 + 一次求解 + 逐件取整次成本。
 
-    逐件跑 `build()` + `solve()` 是 1414 × (215 + 178) ms ≈ 9 分钟，因为每件的
-    动作图本来就含它整条配方链（单件 356 个动作），逐件等于把那批动作反复
-    重建。联合跑一次建图 5.4s、一次求解 5.0s（curves 覆盖 1271 个物品），
-    剩下只是逐件在已有曲线上取整次成本。
+    全库共用一份曲线和整次价格表。指定 --cache-grades 时复用上次价格；
+    动作图变更后重算连续曲线，按前置依赖更新整次价格。
 
     图落盘在 `build/<pack>/actions.jsonl`：存在且输入指纹一致就复用，
     不存在就构建并写盘，指纹不一致则报错要求重建。
@@ -473,18 +488,8 @@ def _grade_all(ctx: CaseContext, args: argparse.Namespace) -> int:
     path = Path(args.actions) if getattr(args, "actions", None) else (
         actionsets.default_path(args.pack_version)
     )
-    digest = actionsets.digest_inputs(
-        pack=args.pack_version,
-        index_path=index_path,
-        stats_path=stats_path(args.pack_version, args.stats),
-    )
-    if getattr(args, "rebuild", False):
-        _build_and_write(ctx, args, index_path, path, digest)
     try:
-        graph = actionsets.read(path, expect_digest=digest)
-    except actionsets.ActionsFileMissing:
-        _build_and_write(ctx, args, index_path, path, digest)
-        graph = actionsets.read(path, expect_digest=digest)
+        graph, solved = _graph_file(args, index_path, build_missing=True)
     except actionsets.ActionsFileError as exc:
         print_json({"error": str(exc)})
         return 1
@@ -498,14 +503,34 @@ def _grade_all(ctx: CaseContext, args: argparse.Namespace) -> int:
         f"动作图 {path}：{len(actionset.actions)} 个动作、budget={graph.budget}",
         file=sys.stderr,
     )
-    bar = _progress(1, "求解全库图")
-    solved = solve_plan(actionset, items[0], args.count, prune_dominated=True)
-    _close(bar)
+    cache = None
+    if getattr(args, "cache_grades", False):
+        cache = GradeCache.open(
+            path, actionset, items, args.count, rebuild=getattr(args, "rebuild", False)
+        )
+    if cache is not None and cache.hit:
+        curve_count, budget = len(cache.signatures), cache.budget
+    else:
+        # 建图为写入预算已经求过一次。连续曲线与目标件数无关；
+        # 后续行仍按 args.count 选择来源和计算整次费用。
+        if solved is None or args.count <= 0:
+            bar = _progress(1, "求解全库图")
+            solved = solve_plan(actionset, items[0], args.count, prune_dominated=True)
+            _close(bar)
+        curve_count, budget = len(solved.curves), solved.budget
+        if cache is not None:
+            cache.refresh(actionset, solved.curves, budget)
 
     counts = graph.sources
+    prices = cache.prices if cache is not None else None
+    if prices is not None:
+        hits = sum(name in prices for name in items)
+        print(f"价格缓存：复用 {hits}/{len(items)} 件", file=sys.stderr)
     bar = _progress(len(items), "取整次成本")
-    rows = _rows_from_curves(graph, actionset, solved, items, args, bar=bar)
+    rows = _rows_from_curves(graph, actionset, solved, items, args, bar=bar, prices=prices)
     _close(bar)
+    if cache is not None and not cache.hit:
+        cache.save(items)
 
     payload = {
         "pack": args.pack_version,
@@ -517,8 +542,8 @@ def _grade_all(ctx: CaseContext, args: argparse.Namespace) -> int:
             "items": len(items),
             "records": sum(counts.values()),
             "actions": len(actionset.actions),
-            "curves": len(solved.curves),
-            "budget": solved.budget,
+            "curves": curve_count,
+            "budget": budget,
         },
     }
     if args.out:

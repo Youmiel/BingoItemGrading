@@ -725,3 +725,39 @@ def test_segment_at_accumulates_across_three_segments() -> None:
     assert curve.segment_at(2).action_id == "a"
     assert curve.segment_at(4).action_id == "b"
     assert curve.segment_at(9).action_id == "c"
+
+
+def test_full_segments_keep_large_curve_prefix_tie_order() -> None:
+    """大曲线先看全价前缀，末段 d 先于单段 c 胜出，差值在 EPS 内。"""
+    curve = Curve((
+        Segment("a", 3.0, 2.0),
+        Segment("b", 1.0, 2.0, fixed=(("fee", 10.0),)),
+        Segment("c", 2.0, 2.0, fixed=(("fee", 1.0),)),
+        Segment("d", 0.0, 2.0, fixed=(("fee", 5.0 + 5e-10),)),
+        *(Segment(str(i), 20.0, 2.0) for i in range(9)),
+    ))
+    assert curve.covering(2.0) == (curve.segments[3],)
+    # 跳过第一段后进入小曲线分支，改为按掩码顺序先遇到 c。
+    assert curve.covering(2.0, skip=1) == (curve.segments[2],)
+
+
+def test_mixed_capacity_keeps_small_segments_and_shared_fees() -> None:
+    curve = Curve.of([
+        Segment("tiny", 0.5, 2, fixed=(("trip", 4.0),)),
+        Segment("other", 1.0, math.inf, fixed=(("detour", 8.0),)),
+        Segment("finish", 2.0, math.inf, fixed=(("trip", 4.0),)),
+        Segment("direct", 3.0, math.inf),
+    ])
+    assert [s.action_id for s in curve.covering(4)] == ["tiny", "finish"]
+    assert curve.cost(4) == 9.0
+    assert curve.fixed_cost(4) == 4.0
+
+
+def test_prune_uses_first_matching_race_member_across_interleaved_items() -> None:
+    first = Action("a", "x", 1, {"x": 1}, race="search")
+    other = Action("b", "y", 0, {"y": 1})
+    faster = Action("c", "x", 0, {"x": 1})
+    last = Action("d", "x", 3, {"x": 1})
+    result = prune([last, faster, other, first])
+    assert result.kept == (first, other, faster)
+    assert result.dropped == (("d", "a"),)

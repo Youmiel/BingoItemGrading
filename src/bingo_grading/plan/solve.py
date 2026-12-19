@@ -309,9 +309,22 @@ def solve(
             for requirement in action.requires:
                 consumers.setdefault(requirement.item, []).append(action)
         slots: dict[str, dict[str, Segment]] = {}
+        # 单点无环分量的前置均已定价。攒齐来源再排序、合并并行组，避免每加
+        # 一段就重建一遍整条曲线。环内仍须立即发布，保留原有松弛顺序。
+        only = members[cid][0]
+        acyclic = len(members[cid]) == 1 and only not in graph.get(only, ())
+
+        last_inputs: dict[str, tuple[Curve | None, ...]] = {}
 
         def apply_action(action: Action) -> list[str]:
             """给一个动作定价并把段发布到本分量的曲线。返回曲线变了的物品。"""
+            if not acyclic:
+                # 校验仍遍历每个动作；同一分量里前置曲线不可变，输入未变
+                # 时费用、跳过原因和已发布的段都仍有效。
+                inputs = tuple(curves.get(req.item) for req in action.requires)
+                if inputs == last_inputs.get(action.action_id):
+                    return []
+                last_inputs[action.action_id] = inputs
             try:
                 charged = charge_all(
                     action,
@@ -367,6 +380,8 @@ def solve(
                 if slot.get(action.action_id) == segment:
                     continue
                 slot[action.action_id] = segment
+                if acyclic:
+                    continue
                 merged = _apply_race({item: list(slot.values())}, action_of, race_of)
                 curve = Curve.of(merged.get(item, ()))
                 if curve != curves.get(item):
@@ -374,9 +389,17 @@ def solve(
                     touched.append(item)
             return touched
 
+        limit = max_rounds if max_rounds is not None else 6 * len(group) + 16
+        if acyclic:
+            for action in group[:max(0, limit)]:
+                apply_action(action)
+            if only in slots:
+                staged = {only: list(slots[only].values())}
+                curves[only] = Curve.of(_apply_race(staged, action_of, race_of)[only])
+            continue
+
         queue: deque[Action] = deque(group)
         queued = {action.action_id for action in group}
-        limit = max_rounds if max_rounds is not None else 6 * len(group) + 16
         steps = 0
         while group and steps < limit:
             if queue:

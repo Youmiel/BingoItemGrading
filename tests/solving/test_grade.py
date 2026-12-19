@@ -25,11 +25,6 @@ needs_data = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
-
-
 # ---------------------------------------------------------------- 纯逻辑
 
 
@@ -176,6 +171,10 @@ def test_atomic_routes_are_rounded_up(ctx: CaseContext) -> None:
     per_trip = aset.get(choice.action_id).effective_yield("minecraft:elytra")
     assert choice.calls == math.ceil(1.0 / per_trip - 1e-9)
     assert choice.calls > 1.0, "产出不足一件时必须多于一趟"
+    action = aset.get(choice.action_id)
+    assert choice.own_cost == pytest.approx(
+        action.cost * choice.calls + sum(amount for _, amount in action.overhead)
+    )
     # **不能**断言「整次 ≥ 均摊」：整次会把同一条路线里重复的 `once` 前置
     # （`capability:the_end_access` 这类）只收一次，均摊口径的宽松递归会收两遍，
     # 所以整次可能略便宜（实测 elytra 1439 vs 1479）。只要求不出现数量级偏差。
@@ -259,3 +258,17 @@ def test_table_file_picks_format_by_suffix(tmp_path: Path) -> None:
     assert grade.render_table_file([_row()], str(csv_path)) == "csv"
     assert csv_path.read_text(encoding="utf-8-sig").startswith("item,score")
     assert grade.render_table_file([_row()], str(tmp_path / "c.txt")) == "text"
+
+
+def test_gap_index_preserves_global_and_item_counts() -> None:
+    gaps = grade.GapCounts.of({
+        "missing:minecraft:torch": 1, "drop(foo):minecraft:torch": 2,
+        "missing:minecraft:coal": 4,
+    })
+    row = grade.row_of(
+        item="minecraft:torch", cost=2, whole_cost=2, route="make", route_label="",
+        feasible=True, sources=1, uncovered=gaps, segments=6,
+    )
+    assert row.uncovered_total == 7
+    assert row.uncovered_own == 3
+    assert row.confidence == "low"

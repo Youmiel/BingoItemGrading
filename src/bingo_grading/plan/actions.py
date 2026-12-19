@@ -527,7 +527,7 @@ class Action:
         只有主产物会拿到折算。拿副产物当目标时仍然只是副产物本身的量。
         """
         direct = self.yields.get(item, 0.0)
-        if item != self.item:
+        if item != self.item or not self.equivalents:
             return direct
         extra = sum(
             weight * self.yields.get(name, 0.0)

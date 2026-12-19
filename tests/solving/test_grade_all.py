@@ -16,13 +16,6 @@ def _has_snapshot() -> bool:
 pytestmark = pytest.mark.skipif(not _has_snapshot(), reason="需要统计快照")
 
 
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    from bingo_grading import paths
-
-    return CaseContext.load(paths.STATS_ROOT / "26.3")
-
-
 def test_joint_build_covers_every_single_target(ctx: CaseContext) -> None:
     """联合构建的图是各单件图的超集。
 

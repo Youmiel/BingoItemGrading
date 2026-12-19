@@ -31,9 +31,7 @@ def _batch_targets(ctx: CaseContext) -> set[str]:
     """
     mapping = _structure_maps()
     found: set[str] = set()
-    for row in ctx.store.rows.values():
-        if row.stat_type != "loot_expectation":
-            continue
+    for row in ctx.store.of_type("loot_expectation"):
         structure = mapping.set_for_table(row.subject)
         if structure and (row.value.get("per_trigger_expected") or {}):
             found.add(structure)
@@ -59,9 +57,7 @@ def _structure_batches(
     """
     mapping = _structure_maps()
     groups: dict[str, dict[str, dict]] = {}
-    for row in ctx.store.rows.values():
-        if row.stat_type != "loot_expectation":
-            continue
+    for row in ctx.store.of_type("loot_expectation"):
         structure = mapping.set_for_table(row.subject)
         if not structure:
             continue

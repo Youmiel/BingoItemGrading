@@ -250,9 +250,7 @@ def _offer_level(trade_id: str, *, default: int) -> int:
 
 def _all_offers_for(ctx: CaseContext, subject: str) -> list[dict]:
     """某职业/等级的全部报价（不限物品）。"""
-    for row in ctx.store.rows.values():
-        if row.stat_type != "trade_offer" or row.subject != subject:
-            continue
+    for row in ctx.store.of("trade_offer", subject):
         return [entry for entry in (row.value.get("offers") or ()) if isinstance(entry, dict)]
     return []
 
@@ -619,9 +617,7 @@ def emit_enchanted_book_trade_sources(
     once_caps.add(capability)
     catalog = _enchantments.load(ctx.pack_version())
     made = 0
-    for row in list(ctx.store.rows.values()):
-        if row.stat_type != "trade_offer":
-            continue
+    for row in ctx.store.of_type("trade_offer"):
         subject = row.subject or ""
         profession = subject.split(":")[-1].split("/")[0]
         level = _trade_level(subject)
@@ -761,9 +757,7 @@ def _trade_candidates(subject: str) -> list[str]:
 
 def _offers_for(ctx: CaseContext, subject: str, item: str) -> list[dict]:
     """某职业/等级里所有「给这个物品」的报价。"""
-    for row in ctx.store.rows.values():
-        if row.stat_type != "trade_offer" or row.subject != subject:
-            continue
+    for row in ctx.store.of("trade_offer", subject):
         offers = row.value.get("offers") or ()
         return [
             entry

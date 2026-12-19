@@ -55,10 +55,8 @@ class PatchesMixin:
         if structure is None:
             return None
         dimension = dimension or self.dimension
-        for row in self.store.rows.values():
-            if row.stat_type != "structure_density":
-                continue
-            if row.subject != structure or row.dimension != dimension:
+        for row in self.store.of("structure_density", structure):
+            if row.dimension != dimension:
                 continue
             value = row.value
             distance = value.get("expected_nearest_distance")
@@ -144,10 +142,8 @@ class PatchesMixin:
             raise CaseError(f"一片的块数必须为正：{blocks_per_patch}")
         rows = [
             row
-            for row in self.store.rows.values()
-            if row.stat_type in ("block_density", "ore_density")
-            and row.subject == subject
-            and row.dimension == dimension
+            for row in self.store.densities_for(subject)
+            if row.dimension == dimension
         ]
         if not rows:
             return []

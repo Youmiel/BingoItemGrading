@@ -21,11 +21,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
-
-
 def test_nugget_to_ingot_ratio_comes_from_recipe(ctx: CaseContext) -> None:
     found = ctx.recipe_conversion("minecraft:gold_ingot", via="minecraft:gold_nugget")
     assert found is not None

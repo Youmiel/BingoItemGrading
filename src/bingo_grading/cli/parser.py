@@ -48,6 +48,10 @@ def build_parser() -> argparse.ArgumentParser:
     grade.add_argument("--count", type=float, default=1.0, help="每件需要几个")
     grade.add_argument("--pack-version", required=True, help="地形包版本")
     grade.add_argument("--stats")
+    grade.add_argument(
+        "--stats-index", action="store_true",
+        help="建图时在 build/<pack>/stats.bgidx 创建或复用只读统计索引。",
+    )
     grade.add_argument("--index", help="来源索引路径；缺省取 build/<pack>/source_index.jsonl")
     grade.add_argument(
         "--actions",
@@ -121,6 +125,11 @@ def build_parser() -> argparse.ArgumentParser:
             "落盘图缺失或输入指纹过期时也需要它。"
         ),
     )
+    grade.add_argument(
+        "--cache-grades",
+        action="store_true",
+        help="仅 --all：在动作图旁缓存上次价格，图变化时重算受影响的目标；--rebuild 强制刷新。",
+    )
     grade.set_defaults(handler=cmd_grade)
 
     plan = sub.add_parser(
@@ -130,6 +139,14 @@ def build_parser() -> argparse.ArgumentParser:
     plan.add_argument("--count", type=float, default=1.0, help="需要几个")
     plan.add_argument("--pack-version", required=True, help="地形包版本")
     plan.add_argument("--stats")
+    plan.add_argument(
+        "--stats-index", action="store_true",
+        help="建图时在 build/<pack>/stats.bgidx 创建或复用只读统计索引。",
+    )
+    plan.add_argument(
+        "--actions", metavar="PATH",
+        help="从已校验的全库动作图截取依赖链，省去现场建图。图中不含逐件来源诊断。",
+    )
     plan.add_argument(
         "--index", help="来源索引路径；缺省取 build/<pack>/source_index.jsonl"
     )
@@ -420,6 +437,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     actions_cmd.add_argument("--pack-version", required=True, help="地形包版本")
     actions_cmd.add_argument("--stats")
+    actions_cmd.add_argument(
+        "--stats-index", action="store_true",
+        help="建图时在 build/<pack>/stats.bgidx 创建或复用只读统计索引。",
+    )
     actions_cmd.add_argument("--index")
     actions_cmd.add_argument("--dimension", default="minecraft:overworld")
     actions_cmd.add_argument("--out")

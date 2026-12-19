@@ -26,11 +26,6 @@ needs_data = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
-
-
 @needs_data
 def test_geode_harvest_uses_measured_densities(ctx: CaseContext) -> None:
     """每洞收益 = 成熟簇占比 × 每洞 budding 数 × 每簇碎片数，占比来自实测。"""

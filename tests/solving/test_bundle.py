@@ -24,11 +24,6 @@ needs_data = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
-
-
 def _bundle_of(
     ctx: CaseContext, items: list[str], *, with_separate: bool = True
 ) -> tuple[object, float]:

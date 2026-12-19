@@ -8,6 +8,7 @@ import pytest
 from bingo_grading import grade
 from bingo_grading.case.context import CaseContext
 from bingo_grading.plan import solve
+from bingo_grading.plan.whole import whole_choice
 from bingo_grading.sources import actions
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,11 +19,6 @@ needs_data = pytest.mark.skipif(
     not SNAPSHOT.exists() or not INDEX.exists(),
     reason=f"缺少快照 {SNAPSHOT} 或来源索引 {INDEX}",
 )
-
-
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
 
 
 @needs_data
@@ -42,18 +38,29 @@ def test_scoop_source_is_reachable(ctx: CaseContext) -> None:
 
 
 @needs_data
-def test_scoop_beats_trading_for_cod(ctx: CaseContext) -> None:
-    """河里捞一条鳕鱼比跑去村庄找渔夫便宜。"""
-    built = actions.build(ctx, "minecraft:cod_bucket")
-    aset = built.actionset()
-    solved = solve(aset, "minecraft:cod_bucket", 1.0)
-    cost, action_id, _, _ = grade.best_whole_cost(
-        aset, solved.curves, "minecraft:cod_bucket", 1.0
+def test_cod_compares_scooping_and_trading_with_one_village_trip(ctx: CaseContext) -> None:
+    """空桶舀鱼要算桶价。卖黏土再买鱼共用同一趟村庄，不能把路费收两遍。"""
+    item = "minecraft:cod_bucket"
+    aset = actions.build(ctx, item).actionset()
+    curves = solve(aset, item, 1.0).curves
+    trades = frozenset(
+        s.action_id for s in curves[item].segments if s.action_id.startswith("trade:")
     )
-    assert cost is not None
-    # 两条来源并列：`scoop:`（直接走去河里舀）与 `scoop_spawn:`（去群系等它刷再舀）。
-    # 谁便宜由数据决定，测试只要保证走的确实是「用桶舀」这一类，不是交易。
-    assert action_id.startswith(("scoop:", "scoop_spawn:")), f"应当是舀来的，实际走 {action_id}"
+    scoop = whole_choice(aset, curves, item, 1.0, exclude=trades)
+    assert scoop.action_id.startswith(("scoop:", "scoop_spawn:"))
+    bucket = whole_choice(aset, curves, "minecraft:bucket", 1.0)
+    assert scoop.cost == pytest.approx(bucket.cost + aset.get(scoop.action_id).cost)
+
+    # 换绿宝石时已经付过村庄行程。再收一次会让舀鱼看起来更便宜。
+    trade = whole_choice(aset, curves, item, 1.0, want_children=True)
+    assert trade.action_id in trades
+    emerald, village = trade.children
+    assert (emerald.item, emerald.need) == ("minecraft:emerald", 3.0)
+    assert village.item == "capability:minecraft:villages" and village.already_paid
+    trip = whole_choice(aset, curves, village.item, 1.0)
+    assert trade.cost == pytest.approx(whole_choice(aset, curves, emerald.item, 3.0).cost)
+    assert trade.cost < scoop.cost < trade.cost + trip.cost
+    assert grade.best_whole_cost(aset, curves, item, 1.0)[:2] == (trade.cost, trade.action_id)
 
 
 @needs_data

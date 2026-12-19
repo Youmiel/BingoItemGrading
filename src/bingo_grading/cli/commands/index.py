@@ -7,8 +7,7 @@ import dataclasses
 import json
 from pathlib import Path
 
-from pathlib import Path
-from ...case.context import CaseContext, CaseError
+from ...case.context import CaseError
 from ... import paths
 from ...plan import PlanError, SupplyError, TierError
 from ...recipes.expand import build_index as craft_index
@@ -26,16 +25,14 @@ from ...slots.report import item_slots, report as slot_report
 from ...stats import store as stats_store
 
 from ..common import graph_path, index_path, print_json, stats_path
-from ..grade_table import _build_and_write
+from ..grade_table import _build_and_write, _load_context
 
 
 
 
 def cmd_graph_build(args: argparse.Namespace) -> int:
     """把全库动作图落盘，之后 `grade` 只读盘、不重建。"""
-    ctx = CaseContext.load(
-        stats_path(args.pack_version, args.stats), dimension=args.dimension
-    )
+    ctx = _load_context(args)
     index_path = Path(args.index) if args.index else source_actions.default_index(
         args.pack_version
     )
@@ -46,7 +43,7 @@ def cmd_graph_build(args: argparse.Namespace) -> int:
         stats_path=stats_path(args.pack_version, args.stats),
     )
     try:
-        header = _build_and_write(ctx, args, index_path, path, digest)
+        header, _ = _build_and_write(ctx, args, index_path, path, digest)
     except (CaseError, PlanError, SupplyError, TierError) as exc:
         print_json({"error": str(exc)})
         return 1

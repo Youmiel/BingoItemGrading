@@ -19,9 +19,7 @@ class StructuresMixin:
         dimension = dimension or self.dimension
         values: dict[str, float] = {}
         missing: set[str] = set()
-        for row in self.store.rows.values():
-            if row.stat_type != "structure_content":
-                continue
+        for row in self.store.of_type("structure_content"):
             if not row.subject.startswith("minecraft:village_"):
                 continue
             if row.dimension not in ("", dimension):
@@ -193,10 +191,8 @@ class StructuresMixin:
         高度取实测 `avg_y`：负高度按地下跑图系数。
         """
         dimension = dimension or self.dimension
-        for row in self.store.rows.values():
-            if row.stat_type != "mob_density":
-                continue
-            if row.subject != subject or row.dimension != dimension:
+        for row in self.store.of("mob_density", subject):
+            if row.dimension != dimension:
                 continue
             chunks_per = row.value.get("chunks_per")
             if not isinstance(chunks_per, (int, float)) or chunks_per <= 0:
@@ -230,24 +226,16 @@ class StructuresMixin:
         """
         dimension = dimension or self.dimension
         villagers = None
-        for row in self.store.rows.values():
-            if (
-                row.stat_type == "mob_density"
-                and row.subject == "minecraft:villager"
-                and row.dimension == dimension
-            ):
+        for row in self.store.of("mob_density", "minecraft:villager"):
+            if row.dimension == dimension:
                 villagers = row
                 break
         if villagers is None:
             return None
 
         structure_row = None
-        for row in self.store.rows.values():
-            if (
-                row.stat_type == "structure_density"
-                and row.subject == "minecraft:villages"
-                and row.dimension == dimension
-            ):
+        for row in self.store.of("structure_density", "minecraft:villages"):
+            if row.dimension == dimension:
                 structure_row = row
                 break
         if structure_row is None:
@@ -283,9 +271,7 @@ class StructuresMixin:
         群系级的行（`ore_density`）分母是该群系的等效区块数，不能当扫描范围用。
         """
         dimension = dimension or self.dimension
-        for row in self.store.rows.values():
-            if row.stat_type != "block_density":
-                continue
+        for row in self.store.iter_type("block_density"):
             if row.dimension != dimension or row.biome:
                 continue
             chunks = row.value.get("chunks")
@@ -339,10 +325,8 @@ class StructuresMixin:
     ) -> Sourced | None:
         """到达某结构集的期望最近距离（格）。"""
         dimension = dimension or self.dimension
-        for row in self.store.rows.values():
-            if row.stat_type != "structure_density":
-                continue
-            if row.subject != structure_set or row.dimension != dimension:
+        for row in self.store.of("structure_density", structure_set):
+            if row.dimension != dimension:
                 continue
             distance = row.value.get("expected_nearest_distance")
             if distance is None:
@@ -385,9 +369,7 @@ class StructuresMixin:
         if not members:
             return None
         shares: list[tuple[float, float]] = []
-        for row in self.store.rows.values():
-            if row.stat_type != "structure_content":
-                continue
+        for row in self.store.of_type("structure_content"):
             if row.subject not in members:
                 continue
             blocks = row.value.get("blocks_per_start") or {}
@@ -539,10 +521,9 @@ class StructuresMixin:
 
     def _scanned_chunks(self, dimension: str) -> int:
         """该维度的扫描区块数（来自逐纵段统计）。"""
-        for row in self.store.rows.values():
+        for row in self.store.of_type("section_fill"):
             if (
-                row.stat_type == "section_fill"
-                and row.dimension == dimension
+                row.dimension == dimension
                 and not row.biome
             ):
                 value = row.value.get("chunks")

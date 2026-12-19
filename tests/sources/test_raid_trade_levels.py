@@ -27,11 +27,6 @@ needs_data = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
-
-
 @needs_data
 def test_raid_emits_one_action_per_target_wave(ctx: CaseContext) -> None:
     """袭击按波次给出多个截断点，而不是只有「打完整场」一条。"""
@@ -411,11 +406,10 @@ def test_profession_without_offers_cannot_climb() -> None:
     任何报价」才会让能力缺席。能力缺席时路线因不可达被标出，而不是悄悄按低等级价成交。
     """
 
-    class _Store:
-        rows: dict = {}
+    from bingo_grading.stats.model import WorldStatStore
 
     class _Ctx:
-        store = _Store()
+        store = WorldStatStore()
 
     class _Sink:
         def __init__(self) -> None:

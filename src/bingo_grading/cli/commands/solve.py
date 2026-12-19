@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
-from pathlib import Path
-from ...case.context import CaseContext, CaseError
+from ...case.context import CaseError
 from ...case.registry import builder_for
+from ...case.sources import ActionBundle
 from ...plan import PlanError, SolveError, SupplyError, TierError
 from ...plan import solve as solve_plan
 from ...plan.explain import PathTree, rank_paths, render as render_paths
-from ...plan.whole import WholeChoice, to_step_tree, whole_choice, whole_choices
+from ...plan.whole import (
+    WholeChoice, dedupe_once_costs, ranked_sources, to_step_tree, whole_choice, whole_choices,
+)
 from ...plan.frontiers import frontiers as frontier_rows
 from ...route_graph_ra import write_outputs as write_route_graph
 from ...route_graph_ra.options import RunInfo
@@ -27,7 +29,10 @@ from ...gamedata import MIN_DENSITY_BLOCKS
 from ... import units
 
 from ..common import _score, _tier, index_path, print_json, stats_path
-from ..grade_table import _emit_histogram, _grade_all, _grade_items, _grade_one, _grade_solved, _grade_together, _graph_file
+from ..grade_table import (
+    _emit_histogram, _grade_all, _grade_items, _grade_one, _grade_solved,
+    _grade_together, _graph_file, _load_context,
+)
 
 # 画图时要「列到底」才能知道总共有几条路线（实测最深的物品 86 条、约 0.25 s）。
 # 上限只是防某个物品的顶层来源爆掉，正常用不到。
@@ -146,6 +151,8 @@ def _display_path(value: str) -> str:
     path = Path(value)
     if path.is_absolute():
         return path.name
+    if PureWindowsPath(value).is_absolute():
+        return PureWindowsPath(value).name
     return value
 
 
@@ -177,7 +184,7 @@ def _run_info(
     dimension = str(getattr(args, "dimension", "minecraft:overworld"))
     if dimension != "minecraft:overworld":
         entries.append(("--dimension", dimension))
-    for name in ("stats", "index"):
+    for name in ("stats", "index", "actions"):
         value = getattr(args, name, None)
         if value:
             entries.append((f"--{name}", _display_path(str(value))))
@@ -255,12 +262,15 @@ def _print_plan_summary(
         print(f"  动作  {shown}{tail}")
     if graph:
         print(f"  图    {'、'.join(graph)}")
-    diag = [
-        f"剪枝 {len(solved.pruned)}",
-        f"假设 {len(built.assumptions)}",
-        f"来源 {len(built.provenance)}",
-        f"缺口 {built.extras.get('uncovered_total', 0)}",
-    ]
+    diag = [f"剪枝 {len(solved.pruned)}"]
+    if built.extras.get("from_disk"):
+        diag.append("使用落盘图，未收录单件来源诊断")
+    else:
+        diag.extend([
+            f"假设 {len(built.assumptions)}",
+            f"来源 {len(built.provenance)}",
+            f"缺口 {built.extras.get('uncovered_total', 0)}",
+        ])
     if out_path is not None:
         print(f"  诊断  {out_path}（{'，'.join(diag)}）")
     else:
@@ -273,25 +283,29 @@ def cmd_plan(args: argparse.Namespace) -> int:
     自 2026-11-12 起，任何物品都能算：动作图从来源索引自动拼，
     不再要求先在 `case/registry.py` 登记。`--index` 可指向另一份来源索引。
     """
-    builder = builder_for(
-        args.item,
-        pack=args.pack_version,
-        index_path=Path(args.index) if getattr(args, "index", None) else None,
-    )
-
-    ctx = CaseContext.load(
-        stats_path(args.pack_version, args.stats), dimension=args.dimension
-    )
+    from_disk = bool(getattr(args, "actions", None))
     try:
-        built = builder(ctx)
-        actionset = built.actionset()
+        if from_disk:
+            index = Path(args.index) if args.index else source_actions.default_index(args.pack_version)
+            graph, _ = _graph_file(args, index)
+            actionset = graph.subgraph(args.item)
+            built = ActionBundle(actionset.label, list(actionset.actions))
+            built.extras["from_disk"] = True
+            built.note("使用已校验的落盘动作图。单件建图的来源诊断未保存在该图中。")
+        else:
+            builder = builder_for(
+                args.item, pack=args.pack_version,
+                index_path=Path(args.index) if getattr(args, "index", None) else None,
+            )
+            built = builder(_load_context(args))
+            actionset = built.actionset()
         solved = solve_plan(
             actionset,
             args.item,
             args.count,
             prune_dominated=not getattr(args, "no_prune", False),
         )
-    except (CaseError, PlanError, SupplyError, TierError, SolveError) as exc:
+    except (CaseError, PlanError, SupplyError, TierError, SolveError, actionsets.ActionsFileError) as exc:
         print_json({"item": args.item, "error": str(exc)})
         return 1
 
@@ -301,18 +315,18 @@ def cmd_plan(args: argparse.Namespace) -> int:
     # 规划用的；单件规划里「跑一趟结构」要么进要么不进。与 `bg grade` 共用
     # `plan/whole.py` 的递归，两处不会对同一件事给出两个答案。
     #
-    # 要画图时**列到底**（实测 `diamond` 26 条 / `iron_ingot` 86 条，各约 0.25 s）：
-    # 只有知道总数，才能在图和表上写「还有几条没画」——`--graph-paths` 默认只画 3 条。
+    # 图例要列出省略来源的价格，但只有画出的路线和文本路径需要完整扣费树。
     graph_paths = max(1, int(getattr(args, "graph_paths", 3)))
     path_limit = max(1, int(getattr(args, "path_limit", 3)))
-    want_all = bool(getattr(args, "graph_out", None))
-    choice_list = whole_choices(
-        actionset,
-        solved.curves,
-        args.item,
-        args.count,
-        limit=PATH_LIST_CAP if want_all else max(graph_paths, path_limit),
-    )
+    text_limit = path_limit if args.paths or args.item in (args.paths_item or ()) else 1
+    if getattr(args, "graph_out", None):
+        ranked = ranked_sources(actionset, solved.curves, args.item, args.count)[:PATH_LIST_CAP]
+        visible = max(graph_paths, text_limit)
+        choice_list = [dedupe_once_costs(tree) for _, tree in ranked[:visible]]
+    else:
+        choice_list = whole_choices(
+            actionset, solved.curves, args.item, args.count, limit=text_limit
+        )
     choice = (
         choice_list[0]
         if choice_list
@@ -386,7 +400,6 @@ def cmd_plan(args: argparse.Namespace) -> int:
             payload["paths_missing"] = blank
     if getattr(args, "graph_out", None):
         if whole_ok:
-            # 整次口径：前 N 条 = 逐个排除上一条的顶层来源，前置各取自己的整次最优。
             drawn = choice_list[:graph_paths]
             trees = [
                 whole_path_tree(args.item, item, index, choice_list[0].cost or 0.0)
@@ -395,13 +408,8 @@ def cmd_plan(args: argparse.Namespace) -> int:
             best_cost = choice_list[0].cost or 0.0
             # 没画出来的路线：`--graph-paths` 截掉的那些，图上要留痕。
             skipped_paths = tuple(
-                (
-                    index + 1 + len(drawn),
-                    (item.cost or 0.0) / best_cost if best_cost > 0 else 1.0,
-                    item.cost or 0.0,
-                    item.action_id or "",
-                )
-                for index, item in enumerate(choice_list[len(drawn) :])
+                (i, cost / best_cost if best_cost > 0 else 1.0, cost, node.action_id or "")
+                for i, (cost, node) in enumerate(ranked[len(drawn):], len(drawn) + 1)
             )
         else:
             trees = rank_paths(
@@ -504,27 +512,24 @@ def cmd_grade(args: argparse.Namespace) -> int:
     这个回答「一张卡整体有多难，哪几件的分数不可信」。
     评分口径仍走 `bingo_grading.units.score_from_cost`，这里不另立一套。
     """
-    ctx = CaseContext.load(
-        stats_path(args.pack_version, args.stats), dimension=args.dimension
-    )
     if getattr(args, "all", False):
-        return _grade_all(ctx, args)
+        return _grade_all(args)
     items = _grade_items(args)
     if not items:
         print_json({"error": "没有目标物品：用 --item / --file 给一份清单，或 --all 算全库"})
         return 1
     if getattr(args, "together", False):
-        return _grade_together(ctx, items, args)
+        return _grade_together(_load_context(args), items, args)
     index_path = Path(args.index) if args.index else source_actions.default_index(
         args.pack_version
     )
     try:
-        graph = _graph_file(ctx, args, index_path)
+        graph, rebuilt = _graph_file(args, index_path)
     except actionsets.ActionsFileError as exc:
         print_json({"error": str(exc)})
         return 1
-    if len(items) > grade_module.JOINT_THRESHOLD:
-        rows = _grade_solved(graph, items, args)
+    if len(items) > 1 or rebuilt is not None:
+        rows = _grade_solved(graph, items, args, solved=rebuilt)
     else:
         rows = [_grade_one(graph, item, args) for item in items]
     payload = {
@@ -564,14 +569,11 @@ def cmd_grade(args: argparse.Namespace) -> int:
 
 def cmd_observe(args: argparse.Namespace) -> int:
     """摊开若干节点：最便宜段、前置花费、备选来源、另一套求解器的对照。"""
-    ctx = CaseContext.load(
-        stats_path(args.pack_version, args.stats), dimension=args.dimension
-    )
     index_path = Path(args.index) if args.index else source_actions.default_index(
         args.pack_version
     )
     try:
-        graph = _graph_file(ctx, args, index_path)
+        graph, _ = _graph_file(args, index_path)
     except actionsets.ActionsFileError as exc:
         print_json({"error": str(exc)})
         return 1

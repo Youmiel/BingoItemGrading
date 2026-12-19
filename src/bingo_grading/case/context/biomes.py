@@ -291,21 +291,10 @@ class BiomesMixin:
         不足 `MIN_DENSITY_BLOCKS` 的零星噪声行。
         """
         densities: dict[str, list[float]] = {}
-        for row in self.store.of_type(stat_type):
-            if row.dimension != dimension or not row.biome:
-                continue
-            value = row.value
-            if value.get("reliable") is False:
-                continue
-            equivalent = value.get("equivalent_chunks")
-            blocks = value.get("total_blocks")
-            if not isinstance(equivalent, (int, float)) or equivalent <= 0:
-                continue
-            if not isinstance(blocks, (int, float)) or blocks <= 0:
-                continue
+        for subject, blocks, equivalent in self.store.biome_samples(stat_type, dimension):
             if min_blocks and blocks < min_blocks:
                 continue
-            densities.setdefault(row.subject, []).append(float(blocks) / float(equivalent))
+            densities.setdefault(subject, []).append(float(blocks) / float(equivalent))
         derived: set[str] = set()
         for subject, values in densities.items():
             if len(values) == 1:

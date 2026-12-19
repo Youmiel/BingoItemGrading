@@ -28,11 +28,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
-
-
 def test_iron_ingot_gets_sources_beyond_mining(ctx: CaseContext) -> None:
     """铁锭不该只有挖矿：箱子与生物掉落都要出现。"""
     built = actions.build(ctx, "minecraft:iron_ingot")

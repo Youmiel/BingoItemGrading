@@ -55,7 +55,7 @@ HARMLESS_PREFIXES = (
 LOW_SEGMENT_COUNT = 1
 # 段数到多少算「来源够多」。三档以内说明选择余地很窄。
 NARROW_SEGMENT_COUNT = 3
-# 清单超过这个件数就改用整图求解：单件走目标子图约 1.5 秒，整图一次约 6 秒。
+# 保留原有小清单的逐件异常诊断及直方图剪枝口径，求解本身已共用依赖子图。
 JOINT_THRESHOLD = 4
 
 # 尾部成本的分位系数由 `plan/supply.py::TAIL_Z` 提供（文件头已 import）：
@@ -190,7 +190,7 @@ def _solve_bundle(
     seen: frozenset[str],
     memo: dict,
 ) -> WholeChoice:
-    """枚举「这一趟由谁负责」的整次口径递归（不去重，见 `best_bundle`）。
+    """枚举「这一趟由谁负责」的整次口径递归，按去重后的费用比较。
 
     返回的节点用 `plan/whole.py` 的 `WholeChoice`：`own_cost` 是本步自身
     （`overhead + cost × calls`），`children` 是这一前置 + 剩下的目标。
@@ -210,6 +210,7 @@ def _solve_bundle(
         return WholeChoice(item="<空>", need=1.0, cost=0.0, own_cost=0.0, tree=True)
 
     best: WholeChoice | None = None
+    best_cost = math.inf
     for action in actionset.actions:
         covered: list[str] = []
         calls = 0.0
@@ -235,7 +236,9 @@ def _solve_bundle(
         own = sum(amount for _, amount in action.overhead) + action.cost * calls
         total = own
         children: list[WholeChoice] = []
-        for requirement in action.requires:
+        for requirement in sorted(
+            action.requires, key=lambda req: (req.mode != MODE_PER_USE, req.item)
+        ):
             once = requirement.mode != MODE_PER_USE
             need = requirement.qty if once else requirement.qty * calls
             sub = whole_choice(
@@ -250,6 +253,7 @@ def _solve_bundle(
                 # （`capability:minecraft:nether_complexes` 的成本里含
                 # `capability:nether_access`，另一条链也要它）。
                 want_children=True,
+                memo=memo,
             )
             if sub.cost is None:
                 total = None
@@ -281,8 +285,11 @@ def _solve_bundle(
             tree=True,
             payload=(action.action_id, calls, tuple(sorted(covered))),
         )
-        if best is None or total < best.cost:
-            best = node
+        # 按实付金额比价，保留未扣费的候选供上一层合并。否则同一趟村庄
+        # 在交易与绿宝石来源中被收两遍，可能让组合报价反而高于分开购买。
+        cost = dedupe_once_costs(node).cost
+        if cost < best_cost:
+            best, best_cost = node, cost
     memo[key] = (
         best
         if best is not None
@@ -344,6 +351,22 @@ class DifficultyRow:
         }
 
 
+@dataclass(frozen=True)
+class GapCounts:
+    """同一张图只统计一次，保留全图总数和按物品归类的缺口数。"""
+
+    total: int
+    by_item: dict[str, int]
+
+    @classmethod
+    def of(cls, uncovered: dict[str, int]) -> GapCounts:
+        by_item: dict[str, int] = {}
+        for reason, count in uncovered.items():
+            item = reason.partition(":")[2]
+            by_item[item] = by_item.get(item, 0) + count
+        return cls(sum(uncovered.values()), by_item)
+
+
 def own_gaps(item: str, uncovered: dict[str, int]) -> int:
     """只数**目标物品自己**的缺口。
 
@@ -362,12 +385,7 @@ def own_gaps(item: str, uncovered: dict[str, int]) -> int:
     结构级的例子：`缺结构密度:minecraft:ancient_city`——那是「古代城市缺密度数据」，
     会让该结构下的所有物品都少一条来源，记到某一物品头上反而是错的。
     """
-    total = 0
-    for reason, count in uncovered.items():
-        _, _, subject = reason.partition(":")
-        if subject == item:
-            total += count
-    return total
+    return GapCounts.of(uncovered).by_item.get(item, 0)
 
 
 def real_gaps(uncovered: dict[str, int]) -> int:
@@ -403,7 +421,7 @@ def row_of(
     route: str,
     route_label: str,
     sources: int,
-    uncovered: dict[str, int],
+    uncovered: dict[str, int] | GapCounts,
     segments: int,
     demand: float = 1.0,
     variance: float = 0.0,
@@ -418,7 +436,8 @@ def row_of(
     它只用来算并列的 `p95_cost_tu` 与 `tail_score`，不影响两个维度各自的定义：
     `cost_score` 只看均值、`tail_score` 只看 p95，最终 `score = max(两者)`。
     """
-    own = own_gaps(item, uncovered)
+    gaps = uncovered if isinstance(uncovered, GapCounts) else GapCounts.of(uncovered)
+    own = gaps.by_item.get(item, 0)
     notes: list[str] = []
     p95: float | None = None
     cost_score: int | None = None
@@ -463,7 +482,7 @@ def row_of(
         route=route,
         route_label=route_label,
         sources=sources,
-        uncovered_total=sum(uncovered.values()),
+        uncovered_total=gaps.total,
         uncovered_own=own,
         segments=segments,
         confidence=confidence_of(

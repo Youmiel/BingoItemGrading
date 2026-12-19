@@ -28,11 +28,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def ctx() -> CaseContext:
-    return CaseContext.load(SNAPSHOT)
-
-
 def test_block_offers_structure_route_alongside_mining(ctx: CaseContext) -> None:
     """煤矿石同时有挖矿与结构两条来源，不是「有挖矿就不给结构」。
 

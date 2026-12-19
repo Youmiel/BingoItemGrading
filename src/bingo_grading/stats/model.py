@@ -494,6 +494,36 @@ class WorldStatStore:
         """某类统计的全部行。"""
         return self._by_type.get(stat_type, [])
 
+    def iter_type(self, stat_type: str):
+        return iter(self.of_type(stat_type))
+
+    def densities_for(self, subject: str) -> list[WorldStat]:
+        """保留两种密度行在快照中的交错顺序，避免同密度的平局变动。"""
+        blocks = self.of("block_density", subject)
+        ores = self.of("ore_density", subject)
+        if not blocks or not ores:
+            return blocks or ores
+        return [
+            row for row in self.rows.values()
+            if row.stat_type in ("block_density", "ore_density") and row.subject == subject
+        ]
+
+    def biome_samples(self, kind: str, dimension: str):
+        """按原顺序提供可靠的群系样本，供密度离散度计算。"""
+        for row in self.of_type(kind):
+            if row.dimension != dimension or not row.biome:
+                continue
+            value = row.value
+            if value.get("reliable") is False:
+                continue
+            equivalent = value.get("equivalent_chunks")
+            blocks = value.get("total_blocks")
+            if not isinstance(equivalent, (int, float)) or equivalent <= 0:
+                continue
+            if not isinstance(blocks, (int, float)) or blocks <= 0:
+                continue
+            yield row.subject, blocks, equivalent
+
     def _index_add(self, stat: WorldStat) -> None:
         self._by_type.setdefault(stat.stat_type, []).append(stat)
         self._by_type_subject.setdefault((stat.stat_type, stat.subject), []).append(stat)

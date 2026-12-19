@@ -53,9 +53,10 @@ pip install -e ".[dev]"
 测试分两层。改功能时的反馈回路只跑快速层（不读 `data/`、`build/`）：
 
 ```bash
-pytest                        # 快速层：约 4 秒，414 条
-pytest -m integration -n 8    # 完整层：约 65 秒（串行约 3.5 分钟）
+pytest                        # 快速层
+pytest -m integration -n 8    # 集成层
 pytest -o addopts=""          # 两层全跑
+pytest -o addopts="" -n 8 --dist=loadscope  # 每个进程复用一份快照
 pytest -m solving             # 按领域筛选（可与上面组合）
 ```
 
@@ -151,6 +152,13 @@ bg observe --item minecraft:iron_pickaxe --table --pack-version 26.3
 ```
 
 产物默认写到仓库根的 `build/`，可用 `--out` 覆盖。命令不依赖当前工作目录。
+
+### 重复查询和路线展开
+
+- `bg plan --pack-version 26.3 --item minecraft:iron_pickaxe --actions build/26.3/actions.jsonl` 从已建好的全库动作图取依赖子图。先用 `bg index actions` 建图。图里没有逐件建图时的来源诊断，需要这些信息时去掉 `--actions`。维度使用建图时的设置。
+- `plan`、`grade` 和 `index actions` 在需要读取统计快照建图时可加 `--stats-index`。首次创建 `build/<pack>/stats.bgidx` 有额外开销，后续按需解码，原始快照变动后自动更新索引。若只替换了压缩空间数据，也要手动重建全库动作图。
+- `bg grade --all --pack-version 26.3 --cache-grades` 可复用整次价格。加 `--rebuild` 同时刷新动作图和价格。
+- 画合成图时，`--graph-paths` 限制目标路线数，`--graph-branches` 限制每个上游物品的来源数（含最优来源）。`--graph-branch-ratio` 按该物品当前需求的整次成本与局部最优比价。分支数和倍数设为 0 可分别取消限制。要保留被支配的动作，另加 `--no-prune`。
 
 ## 数据流
 

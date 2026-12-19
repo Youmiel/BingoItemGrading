@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, replace
+from functools import cached_property
 from itertools import combinations
 from typing import Iterable, Mapping, Sequence
 
@@ -107,10 +108,15 @@ class Segment:
                     f"固定成本不能为负：{self.action_id} 的 {name} = {amount}"
                 )
 
-    @property
+    @cached_property
     def fixed_cost(self) -> float:
         """这一段自己的固定成本合计（不含其它段的同名项）。"""
         return fixed_total(self.fixed)
+
+    @cached_property
+    def _after_unlimited(self) -> Segment:
+        """无限容量之后的段起点不会再变，环内多轮重排可以共享该副本。"""
+        return replace(self, start=math.inf)
 
     @property
     def end(self) -> float:
@@ -170,7 +176,12 @@ class Curve:
         ordered: list[Segment] = []
         start = 0.0
         for seg in usable:
-            ordered.append(replace(seg, start=start))
+            if seg.start == start:
+                ordered.append(seg)
+            elif start == math.inf:
+                ordered.append(seg._after_unlimited)
+            else:
+                ordered.append(replace(seg, start=start))
             start += seg.capacity
         return cls(tuple(ordered))
 
@@ -274,7 +285,7 @@ class Curve:
         return base + z * math.sqrt(spread)
 
     def _candidates(
-        self, skip: int, order: Sequence[int], limit: int | None = None
+        self, skip: int, order: Sequence[int], count: float, limit: int | None = None
     ) -> Iterable[int]:
         """候选取段组合，用**位掩码**表示（第 i 位 = 取 `segments[skip:][i]`）。
 
@@ -282,8 +293,7 @@ class Curve:
         已经把下标排好了。以前每个候选都 `sorted(group)` 一次，
         profile 里那一项占掉 `_pick` 的一半。
 
-        `limit` 限制「最多取几段」。要 1 件时不可能需要三段以上
-        （空段已经丢了，每段至少能供一件），所以只用枚举 1～2 段：
+        `limit` 限制「最多取几段」。沿用小需求时只枚举 1～2 段的规则：
         候选数从 2^n 降到 n+C(n,2)，而 `count=1` 是绝大多数调用。
 
         段少时枚举子集；多时退回三个族：
@@ -298,8 +308,20 @@ class Curve:
             return
         if n <= MAX_ENUM_SEGMENTS:
             if limit is None or limit >= n:
-                for mask in range(1, 1 << n):
-                    yield mask
+                # 按单价填充，碰到一段能独供全部需求，后面的位就无效了。
+                # 无效位全清零的掩码一定更小，故保留首次出现的数字顺序即可。
+                if sum(self.segments[skip + i].capacity >= count for i in order) >= 2:
+                    partial = [0]
+                    complete = []
+                    for i in order:
+                        more = [mask | (1 << i) for mask in partial]
+                        if self.segments[skip + i].capacity >= count:
+                            complete.extend(more)
+                        else:
+                            partial.extend(more)
+                    yield from sorted(partial[1:] + complete)
+                else:
+                    yield from range(1, 1 << n)
                 return
             for size in range(1, limit + 1):
                 for combo in combinations(range(n), size):
@@ -308,12 +330,21 @@ class Curve:
                         mask |= 1 << index
                     yield mask
             return
-        for end in range(1, n + 1):
+        # 全价前缀一旦纳入足够的最低单价段，后续前缀取到的内容都相同。
+        # 和填充时一样逐次相减，不用带 EPS 的“接近够用”代替真正填满。
+        left = count
+        stop = 0
+        for last, index in enumerate(order):
+            stop = max(stop, index + 1)
+            left -= self.segments[skip + index].capacity
+            if left <= 0:
+                break
+        for end in range(1, stop + 1):
             yield (1 << end) - 1
         for index in range(n):
             yield 1 << index
         ranked = 0
-        for position in range(n):
+        for position in range(last + 1):
             ranked |= 1 << order[position]
             if position >= 1:
                 yield ranked
@@ -337,11 +368,40 @@ class Curve:
         n = len(segments)
         if n == 0:
             return math.inf, math.inf, (), ()
+        if all(seg.capacity >= count for seg in segments):
+            # 每个掩码只会用到边际最便宜的一段。小曲线按掩码或组合顺序
+            # 首次遇到这些段的顺序均为下标升序。大曲线先枚举全价前缀，
+            # 每当最低边际更新才会遇到新段；再枚举单段。保留此顺序以
+            # 复现 EPS 内的平局。最后的单价前缀只重复已比较的段。
+            best_seg = segments[0]
+            best_cost = best_seg.fixed_cost + best_seg.unit_cost * count
+            if n > MAX_ENUM_SEGMENTS:
+                cheapest = best_seg.unit_cost
+                for seg in segments:
+                    if seg.unit_cost < cheapest:
+                        cheapest = seg.unit_cost
+                        total = seg.fixed_cost + seg.unit_cost * count
+                        if total < best_cost - EPS:
+                            best_seg, best_cost = seg, total
+            for seg in segments:
+                total = seg.fixed_cost + seg.unit_cost * count
+                if total < best_cost - EPS:
+                    best_seg, best_cost = seg, total
+            return best_cost, best_seg.unit_cost * count, (best_seg,), best_seg.fixed
         order = sorted(range(n), key=lambda index: segments[index].unit_cost)
-        # 需求量 ≤ 1 件时最多用两段（单段不够才会拆），没必要枚举 2^n。
+        # 沿用小需求的原候选范围，包括容量为小数的段。
         limit = 2 if count <= 1.0 + EPS else None
         best: tuple[float, float, tuple[Segment, ...], tuple[tuple[str, float], ...]] | None = None
-        for mask in self._candidates(skip, order, limit):
+        for mask in self._candidates(skip, order, count, limit):
+            if not mask & (mask - 1):
+                seg = segments[mask.bit_length() - 1]
+                if count - seg.capacity > EPS:
+                    continue
+                marginal = seg.unit_cost * min(seg.capacity, count)
+                total = seg.fixed_cost + marginal
+                if best is None or total < best[0] - EPS:
+                    best = total, marginal, (seg,), seg.fixed
+                continue
             marginal = 0.0
             left = count
             used: list[Segment] = []
@@ -361,7 +421,7 @@ class Curve:
                 if best is not None and marginal >= best[0]:
                     # 固定成本不为负，边际已经超了就不可能赢。
                     break
-            if left > EPS:
+            if left > EPS or (best is not None and marginal >= best[0]):
                 continue
             fixed = merge_fixed(*(seg.fixed for seg in used))
             total = fixed_total(fixed) + marginal
@@ -572,15 +632,15 @@ def _dominates(better: Action, worse: Action) -> bool:
     """
     if better.item != worse.item:
         return False
-    if is_discrete(better.action_id) and not is_discrete(worse.action_id):
-        return False
-    if better.unit_cost() > worse.unit_cost() + EPS:
-        return False
     # 单次调用更贵的不能算支配。一次调用至少要付 `cost`，所以小需求量下
     # 「起步价低、单价高」的动作反而更省——袭击按波次累加就是典型：
     # 打到第 5 波（24.2 TU 换 1 只）与打完整场（36.7 TU 换 4 只）互不支配，
     # 只比单价会把前者剪掉，而整次口径拿 1 只时它才是最便宜的。
     if better.cost > worse.cost + EPS:
+        return False
+    if is_discrete(better.action_id) and not is_discrete(worse.action_id):
+        return False
+    if better.unit_cost() > worse.unit_cost() + EPS:
         return False
     # 容量按**件数**比，不按动作次数：一次出 5 件的动作做 10 次能给 50 件，
     # 按次数比会把它判给「一次出 1 件、做 10 次」的动作支配。
@@ -605,25 +665,25 @@ def prune(actions: Sequence[Action]) -> Pruned:
     互支配（两条完全一样的来源）时按 `action_id` 字典序留一条，
     否则会互相把对方判掉、结果两条都没了。
 
-    **`race` 动作不参与剪枝，双向都是。** 并行语义下「更贵」不等于「更差」——
+    **`race` 动作自身不能被剪掉。** 并行语义下「更贵」不等于「更差」——
     贵的那条仍在提供一份额外速率。按单独成本判支配会把并行收益删掉。
     但它**可以当支配者**：并行成员单独拿出来也照样比一个绕路便宜。
     """
     kept: list[Action] = []
     dropped: list[tuple[str, str]] = []
     ordered = sorted(actions, key=lambda action: action.action_id)
-    # 预计算离散标志：内层是 O(n²) 对比较，放在 `_dominates` 里反复解析
-    # `action_id` 前缀会把剪枝拖慢数倍（实测 solve 8s → 32s）。
-    discrete = {action.action_id: is_discrete(action.action_id) for action in ordered}
+    # 不同主产物永远互不支配。按原序分桶，仍选字典序最早的支配者；
+    # 被剪掉的动作和 race 成员也必须保留在桶里，供其它动作比较。
+    by_item: dict[str, list[Action]] = {}
+    for action in ordered:
+        by_item.setdefault(action.item, []).append(action)
     for action in ordered:
         if action.race is not None:
             kept.append(action)
             continue
         dominator = None
-        for other in ordered:
+        for other in by_item[action.item]:
             if other.action_id == action.action_id:
-                continue
-            if discrete[other.action_id] and not discrete[action.action_id]:
                 continue
             if not _dominates(other, action):
                 continue

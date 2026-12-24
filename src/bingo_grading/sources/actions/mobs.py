@@ -818,8 +818,9 @@ def _structure_mob_placed(
         hosts = (
             ctx.structure_mob_variants(mob, structure, kind) if kind.endswith("spawner") else None
         )
-        if hosts:
-            # 「有没有」已经算进路程，找到的那一处至少有一个。
+        if hosts and kind == "trial_spawner":
+            # `hosts` 表示到了有它的那一处；试炼刷怪笼每轮按条件数量计。
+            # `mob_spawner` 的成本只用等待周期，`per_start` 仅用于标签，保留真实均值。
             per_start = max(1.0, per_start)
         cap = _ensure_capability(ctx, result, once_caps, structure, route="", variants=hosts)
         if cap is None:
@@ -986,10 +987,19 @@ def _structure_mob_weighted(
             *_smelt_requirement(record, result),
             Requirement(cap, 1.0, MODE_ONCE),
         )
-        action_id = f"haunt:{_short(record.item)}:{_short(mob)}:{_short(set_id)}:pool"
+        base_id = f"haunt:{_short(record.item)}:{_short(mob)}:{_short(set_id)}:pool"
+        action_id = base_id
         if action_id in seen:
-            # 同一集合的另一条来源（机率更低、但路更近）。
-            action_id += ":" + "+".join(_short(name) for name in sorted(route.hosts))
+            # 同一集合的另一条来源（机率更低、但路更近）。后缀先带所在变体与
+            # 刷怪类型，仍撞车时再加序号，保证不会让后一条被去重吞掉。
+            kind = "spawner" if route.is_spawner else "natural"
+            suffix = "+".join(_short(name) for name in sorted(route.hosts))
+            label = f"{suffix}:{kind}" if suffix else kind
+            action_id = f"{base_id}:{label}"
+            number = 2
+            while action_id in seen:
+                action_id = f"{base_id}:{label}:{number}"
+                number += 1
         seen.add(action_id)
         per_mob = (
             gamedata.SPAWNER_SECONDS_PER_MOB if route.is_spawner else gamedata.NATURAL_SPAWN_SECONDS

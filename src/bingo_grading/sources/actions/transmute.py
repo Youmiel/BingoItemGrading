@@ -321,10 +321,15 @@ def _oxidation_source(
     entry = copper_facts.load(pack).get(item)
     if entry is None:
         return 0
+    action_id = f"oxidize:{_short(item)}"
+    # 新版方块记录会经 `_block` 调一次、变换规则又会经 `_transmute_sources` 调一次；
+    # 同一条氧化来源只留一份，避免重复 emit 记成 gap。
+    if result.has_action(action_id):
+        return 1
     seconds = gamedata.copper_oxidize_seconds(entry.stage)
     result.emit(
         Action(
-            action_id=f"oxidize:{_short(item)}",
+            action_id=action_id,
             item=item,
             cost=seconds,
             yields={item: 1.0},

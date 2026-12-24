@@ -80,6 +80,16 @@ def test_code_tables_become_transform_routes(legacy: str) -> None:
     }
 
 
+def test_oxidation_source_is_emitted_once(legacy: str) -> None:
+    """方块来源与变换来源都会调用氧化：同一个动作不能 emit 两次记成 gap。"""
+    graph = _graph()
+    assert transmute._oxidation_source("minecraft:exposed_copper", graph, legacy) == 1
+    assert transmute._oxidation_source("minecraft:exposed_copper", graph, legacy) == 1
+    actions = [a for a in graph.bundle.actions if a.action_id == "oxidize:exposed_copper"]
+    assert len(actions) == 1
+    assert not graph.gaps
+
+
 def test_legacy_products_join_the_grading_targets(legacy: str) -> None:
     assert transmute.code_table_products(legacy) == (
         "minecraft:copper_block",

@@ -33,6 +33,7 @@ from datapack_canon.pack.trade import count_range
 from datapack_canon.util.ident import local_id
 
 from ...enchantments import conditional_enchanted_options
+from ...sources.classify import subjects_of
 from ..model import WorldStat
 
 TRADE_REGISTRY = "minecraft:villager_trade"
@@ -337,32 +338,37 @@ def build_from_rules(
         if rule.family != RULE_FAMILY:
             continue
         meta = rule.meta
-        profession, level = meta.get("profession"), meta.get("level")
         paid = [node.removeprefix("item:") for node in rule.body if node.startswith("item:")]
         counts = meta.get("pay_counts") or ()
-        if not isinstance(profession, str) or not paid or len(paid) != len(counts):
+        if not paid or len(paid) != len(counts):
             continue
-        wants = [{"id": name, "count": _count(count)} for name, count in zip(paid, counts)]
-        shape = meta.get("shape")
-        if shape == "EnchantBookForEmeralds":
-            for entry in wants:
-                if entry["id"] == EMERALD:
-                    entry["count"] = LEGACY_BOOK_PRICE
-        elif shape == "EnchantedItemForEmeralds":
-            _add_surcharge(wants, LEGACY_EQUIPMENT_SURCHARGE)
-        # 流浪商人没有等级，与 `classify.subject_of` 同一口径。
-        subject = profession if profession == "wandering_trader" else f"{profession}/{level}"
-        group = groups.setdefault(subject, [])
-        gives = rule.head.removeprefix("item:")
-        group.append(
-            {
-                "wants": wants,
-                "gives": {"id": gives, "count": _count(meta.get("give_count"))},
-                "max_uses": int(meta.get("max_uses") or DEFAULT_MAX_USES),
-                "xp": float(meta.get("xp") or 0.0),
-                "trade": f"minecraft:{subject}/{len(group):02d}_{local_id(gives)}",
-            }
+        # 旧版共享报价的 `profession` 为空、适用职业列在 `applies_to`；
+        # 与 `classify.subjects_of` 同一套展开，否则整条规则会被静默丢掉。
+        targets = tuple(
+            target for target in subjects_of(rule, "trade") if target != rule.id
         )
+        if not targets:
+            continue
+        gives = rule.head.removeprefix("item:")
+        shape = meta.get("shape")
+        for subject in targets:
+            wants = [{"id": name, "count": _count(count)} for name, count in zip(paid, counts)]
+            if shape == "EnchantBookForEmeralds":
+                for entry in wants:
+                    if entry["id"] == EMERALD:
+                        entry["count"] = LEGACY_BOOK_PRICE
+            elif shape == "EnchantedItemForEmeralds":
+                _add_surcharge(wants, LEGACY_EQUIPMENT_SURCHARGE)
+            group = groups.setdefault(subject, [])
+            group.append(
+                {
+                    "wants": wants,
+                    "gives": {"id": gives, "count": _count(meta.get("give_count"))},
+                    "max_uses": int(meta.get("max_uses") or DEFAULT_MAX_USES),
+                    "xp": float(meta.get("xp") or 0.0),
+                    "trade": f"minecraft:{subject}/{len(group):02d}_{local_id(gives)}",
+                }
+            )
     rows = [
         WorldStat(
             pack_version=pack_version,

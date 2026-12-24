@@ -82,6 +82,10 @@ class GraphActions:
         )
         return self.missing_prereqs
 
+    def has_action(self, action_id: str) -> bool:
+        """这个动作 ID 是否已经发过（含按物品改名的版本）。"""
+        return action_id in self._ids
+
     def emit(self, *actions: Action | None) -> None:
         """发一个动作；同一「ID + 物品」重复就跳过并记账。
 

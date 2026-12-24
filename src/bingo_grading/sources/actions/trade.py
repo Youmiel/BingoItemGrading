@@ -80,6 +80,9 @@ def _trade(
             ctx, result, once_caps, "minecraft:villages", route="surface"
         )
         where = f"村庄的 {_short(subject)}"
+    # 查不到到村庄的路程时不能按免费到达生成路线。
+    if cap is None:
+        return None
     # 等级门槛对所有报价相同，只造一次（`_villager_level_capability` 自带去重）。
     trained: str | None = None
     if level > 1:

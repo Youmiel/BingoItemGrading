@@ -565,3 +565,39 @@ def test_legacy_trades_come_from_the_graph_rules() -> None:
     # 来源索引与报价的 subject 要对得上。
     assert subject_of(boots, "trade") == "armorer/2"
     assert subject_of(rules[3], "trade") == "wandering_trader"
+
+
+def test_legacy_shared_trade_rules_expand_to_applies_to() -> None:
+    """旧版共享报价的 `profession` 为空，要按 `applies_to` 展开给每个适用职业。"""
+    from bingo_grading.sources.classify import subjects_of
+    from bingo_grading.sources.graph import Rule
+
+    shared = Rule(
+        id="code:villager_trades:coal",
+        head="item:minecraft:coal",
+        body=("assume:villager_trade", "item:minecraft:emerald"),
+        soft=(),
+        kind="yield",
+        family="code/villager_trades",
+        meta={
+            "profession": None,
+            "level": 1,
+            "trade": "minecraft:smith/1/coal_emerald",
+            "applies_to": [
+                {"profession": "armorer", "level": 1},
+                {"profession": "weaponsmith", "level": 1},
+            ],
+            "give_count": 1,
+            "max_uses": 12,
+            "xp": 5,
+            "pay_counts": [1],
+        },
+    )
+    assert subjects_of(shared, "trade") == ("armorer/1", "weaponsmith/1")
+    rows, report = trade_import.build_from_rules([shared], pack_version="old")
+    offers = {row.subject: row.value["offers"] for row in rows}
+    assert set(offers) == {"minecraft:armorer/1", "minecraft:weaponsmith/1"}
+    assert report["offers"] == 2
+    for entries in offers.values():
+        assert entries[0]["wants"] == [{"id": "minecraft:emerald", "count": 1}]
+        assert entries[0]["gives"] == {"id": "minecraft:coal", "count": 1}

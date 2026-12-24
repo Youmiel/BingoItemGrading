@@ -105,3 +105,30 @@ def test_trade_offers_keep_equivalent_trades() -> None:
     assert origin == "trade_offer:minecraft:farmer/1"
 
     assert context.trade_offers("farmer", 2) is None
+
+
+def test_trade_route_is_dropped_when_village_travel_is_unknown(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from bingo_grading.case.sources import ActionBundle
+    from bingo_grading.sources.actions import trade as trade_actions
+    from bingo_grading.sources.actions.graph import GraphActions
+
+    offers = [
+        {
+            "wants": [{"id": "minecraft:emerald", "count": 1}],
+            "gives": {"id": "minecraft:wheat", "count": 1},
+            "max_uses": 12,
+            "trade": "farmer/1/wheat",
+        }
+    ]
+    context = CaseContext(
+        store=_store(
+            _row("trade_offer", "minecraft:farmer/1", {"offers": offers, "offer_count": 1})
+        )
+    )
+    graph = GraphActions(label="t", bundle=ActionBundle(label="t"))
+    monkeypatch.setattr(trade_actions, "_ensure_capability", lambda *a, **k: None)
+    record = SimpleNamespace(subject="minecraft:farmer/1", item="minecraft:wheat")
+    assert trade_actions._trade(record, context, graph, "test", set()) is None
+    assert not graph.bundle.actions

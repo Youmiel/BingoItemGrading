@@ -142,6 +142,20 @@ def test_spawner_is_priced_per_batch() -> None:
     assert action.cost == pytest.approx(seconds(max(per_mob, gamedata.KILL_SECONDS)) / 0.5)
 
 
+def test_duplicate_structure_routes_get_unique_action_ids() -> None:
+    """同一集合的重复刷怪路由不能因后缀相同而把第二条去重丢掉。"""
+    graph = _graph()
+    routes = [
+        SpawnRoute("minecraft:site", {}, 1.0, 1.0, "monster", False),
+        SpawnRoute("minecraft:site", {}, 1.0, 1.0, "monster", False),
+    ]
+    ctx = _ctx(structure_spawn_routes=lambda mob: routes)
+    assert mobs._structure_mob_weighted(_record(), ctx, graph, set(), "minecraft:x", 1.0) == 2
+    ids = [a.action_id for a in graph.bundle.actions if a.action_id.startswith("haunt:")]
+    assert len(ids) == len(set(ids)) == 2
+    assert not graph.gaps
+
+
 def test_end_portal_counts_prefilled_and_broken_eyes() -> None:
     """框架每格 10% 自带，平均缺 10.8 个；定位扔 3 次、每次 20% 碎，再加 0.6 个。"""
     assert gamedata.END_FRAME_EYES == pytest.approx(10.8)

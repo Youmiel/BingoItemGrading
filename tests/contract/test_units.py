@@ -9,45 +9,57 @@ import pytest
 from bingo_grading import units
 
 
-def test_tier_scale_anchors_bands_to_dimension_gates() -> None:
-    """下界门以下分 8 档（D/C/B），下界段全 A，末地段从 G_E 起分 5 档 S。"""
-    scale = units.TierScale.from_gates(160.0, 1280.0)
-    assert scale.tier_count == 16
-    # D: < G_N/16；C: [G_N/16, G_N/4)；B: [G_N/4, G_N)
-    assert scale.tier_of(1.24) == 1 and scale.band_of(1.24) == "D"
+def test_tier_scale_is_overworld_ruler_extending_naturally() -> None:
+    """主世界划 N 档，之后按 ×2 自然延伸；下界 / 末地按成本落进 >N 档。"""
+    scale = units.TierScale.from_reference(160.0, 8)
+    # 主世界 8 档：[0,1.25) [1.25,2.5) ... [80,160)
+    assert scale.tier_of(1.24) == 1
     assert scale.tier_of(1.25) == 2
-    assert scale.tier_of(10.0) == 5 and scale.band_of(10.0) == "C"
-    assert scale.tier_of(40.0) == 7 and scale.band_of(40.0) == "B"
-    # 下界门本身归下界段（A），末地门本身归末地段（S）
-    assert scale.tier_of(160.0) == 9 and scale.band_of(160.0) == "A"
-    assert scale.tier_of(1279.99) == 11 and scale.band_of(1279.99) == "A"
-    assert scale.tier_of(1280.0) == 12 and scale.band_of(1280.0) == "S"
-    assert scale.tier_of(1e9) == 16 and scale.band_of(1e9) == "S"
-    # 档内区间连续，最高档开放
+    assert scale.tier_of(10.0) == 5
+    assert scale.tier_of(40.0) == 7
+    assert scale.tier_of(159.99) == 8
+    # >N 档自然延伸：[160,320) [320,640) [640,1280) [1280,2560) ...
+    assert scale.tier_of(160.0) == 9
+    assert scale.tier_of(1279.99) == 11
+    assert scale.tier_of(1280.0) == 12
+    assert scale.tier_of(1e9) == 31
+    # 区间连续，无封顶
     assert scale.bounds_of_tier(1) == (0.0, 1.25)
-    for tier in range(1, scale.tier_count):
+    for tier in range(1, 21):
         low, high = scale.bounds_of_tier(tier)
         next_low, _ = scale.bounds_of_tier(tier + 1)
         assert low < high
         assert high == pytest.approx(next_low)
-    assert math.isinf(scale.bounds_of_tier(scale.tier_count)[1])
-    # 细档与分级同源
-    for tier in range(1, scale.tier_count + 1):
+    for tier in range(1, 21):
         low, high = scale.bounds_of_tier(tier)
-        probe = low + 1e-6 if math.isinf(high) else (low + high) / 2
+        probe = (low + high) / 2
         assert scale.tier_of(probe) == tier
-        assert scale.band_of_tier(tier) == scale.band_of(probe)
 
 
-def test_tier_scale_rejects_invalid_gates_and_costs() -> None:
-    for gates in ((0.0, 100.0), (100.0, 100.0), (200.0, 100.0), (math.nan, 100.0)):
+def test_tier_scale_has_no_sabcd_banding_for_now() -> None:
+    """SABCD 分级暂停：先不分级，band 恒为空。"""
+    scale = units.TierScale.from_reference(160.0, 8)
+    assert scale.band_of(160.0) is None
+    assert scale.band_of_tier(8) is None
+    assert scale.overworld_tiers == 8
+    assert units.baseline_tier_scale().overworld_tiers == units.OVERWORLD_TIER_COUNT
+    assert units.baseline_tier_scale().reference == pytest.approx(
+        units.OVERWORLD_TIER_REFERENCE
+    )
+
+
+def test_tier_scale_rejects_invalid_inputs() -> None:
+    for reference in (0.0, -1.0, math.inf, math.nan):
         with pytest.raises(units.UnitError):
-            units.TierScale.from_gates(*gates)
-    scale = units.TierScale.from_gates(100.0, 1000.0)
+            units.TierScale.from_reference(reference)
+    for count in (0, -1, 1.5):
+        with pytest.raises(units.UnitError):
+            units.TierScale.from_reference(100.0, count)
+    scale = units.TierScale.from_reference(100.0)
     for cost in (0.0, -1.0, math.inf, math.nan):
         with pytest.raises(units.UnitError):
             scale.tier_of(cost)
-    for tier in (0, scale.tier_count + 1):
+    for tier in (0, -1, 1.5):
         with pytest.raises(units.UnitError):
             scale.bounds_of_tier(tier)
         with pytest.raises(units.UnitError):

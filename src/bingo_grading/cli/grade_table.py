@@ -450,6 +450,33 @@ def _emit_histogram(rows, actionset, solved, args: argparse.Namespace) -> dict:
                     float(cheap.whole_cost_tu),
                 )
             )
+    # 细档虚线标度：以主世界为参考尺（第 N 档上界 = reference），之后 ×2 自然延伸。
+    # 默认用冻结基线，不跟随当前入口成本；可用参数显式覆盖。
+    raw_reference = getattr(args, "histogram_tier_reference", None)
+    raw_count = getattr(args, "histogram_tier_count", None)
+    reference = (
+        float(raw_reference)
+        if raw_reference is not None
+        else units.OVERWORLD_TIER_REFERENCE
+    )
+    overworld_tiers = (
+        int(raw_count) if raw_count is not None else units.OVERWORLD_TIER_COUNT
+    )
+    tier_scale = units.TierScale.from_reference(reference, overworld_tiers)
+    if raw_reference is not None or raw_count is not None:
+        tier_note = (
+            "细档虚线标度（显式指定主世界参考尺）："
+            f"主世界 {overworld_tiers} 档、第 {overworld_tiers} 档上界 {reference:.2f} TU，"
+            "之后按 ×2 自然延伸（下界 / 末地按成本落进 >N 档）"
+        )
+    else:
+        tier_note = (
+            "细档虚线标度取冻结基线："
+            f"主世界 {overworld_tiers} 档、第 {overworld_tiers} 档上界 {reference:.2f} TU，"
+            "之后按 ×2 自然延伸（下界 / 末地按成本落进 >N 档）"
+        )
+    max_cost = bins[-1].high if bins else None
+    tiers = histogram_module.tier_marks(tier_scale, max_cost)
     meta = histogram_module.Meta(
         pack=args.pack_version,
         items=len(rows),
@@ -459,6 +486,8 @@ def _emit_histogram(rows, actionset, solved, args: argparse.Namespace) -> dict:
         per_octave=per_octave,
         skip_empty=True,
         lowest=tuple(lowest),
+        tiers=tiers,
+        tier_note=tier_note,
     )
     if getattr(args, "histogram", False):
         _write_console(histogram_module.render_text(bins, marks, meta))
@@ -486,6 +515,15 @@ def _emit_histogram(rows, actionset, solved, args: argparse.Namespace) -> dict:
         ],
         "marks": [{"label": mark.label, "cost": round(mark.cost, 4)} for mark in marks],
         "dimensions": histogram_module.totals(bins),
+        "tier_scale": {
+            "frozen": raw_reference is None and raw_count is None,
+            "reference": round(tier_scale.reference, 4),
+            "overworld_tiers": tier_scale.overworld_tiers,
+            "edges": [
+                {"tier": mark.tier, "low": round(mark.low, 4)}
+                for mark in tiers
+            ],
+        },
         "out": written,
     }
 

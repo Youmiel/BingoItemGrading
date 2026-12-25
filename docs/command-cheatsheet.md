@@ -42,8 +42,10 @@
 | `--together` | 把 `--item` 里的物品当一个组合求一次买齐的成本 |
 | `--all` | 算来源索引里的全部物品，走联合计算，带进度条 |
 | `--histogram` | 终端打印代价直方图 |
-| `--histogram-out 路径` | 写自包含 HTML 直方图，每箱一根柱、三个维度堆叠 |
+| `--histogram-out 路径` | 写自包含 HTML 直方图：三维叠加图（柱子叠放不堆叠）+ 主世界/下界/末地三张独立图，每维度带包络线，坐标轴带细档虚线标度 |
 | `--histogram-per-octave N` | 档位密度，默认 4，即每翻倍 4 箱 |
+| `--histogram-tier-reference TU` | 细档虚线标度的主世界参考尺上界（第 N 档上界）；默认冻结基线 156.29 TU |
+| `--histogram-tier-count N` | 主世界划多少档（默认 8）；超过 N 档后按 ×2 自然延伸 |
 | `--rebuild` | 重建全库动作图并写盘 |
 | `--stats`、`--index`、`--actions`、`--dimension` | 覆盖默认输入路径与维度 |
 

@@ -6,7 +6,7 @@
 
 当前实现只有平均成本这一维。下面描述的尾部维度尚未落地：`loot/expect.py` 只传播一阶矩，`Segment` / `Curve` 也没有方差字段。
 
-**难度讨论用 TU**（`whole_cost_tu`）；`score` 是同一成本的诊断刻度，定级用细档 `tier` 与 SABCD 分级 `band`，口径见 [`units.md`](../data/units.md) 与 [ADR 0030](../adr/0030-dimension-anchored-tiers.md)。
+**难度讨论用 TU**（`whole_cost_tu`）；`score` 是同一成本的诊断刻度，定级用主世界参考尺的连续细档 `tier`（SABCD 分级 `band` 暂停），口径见 [`units.md`](../data/units.md) 与 [ADR 0031](../adr/0031-overworld-ruler-tiers.md)。
 
 ### 为什么方差不能乘进成本
 

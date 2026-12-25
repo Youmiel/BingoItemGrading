@@ -19,6 +19,28 @@ from .commands.solve import cmd_grade, cmd_mining, cmd_observe, cmd_plan
 
 
 
+def _positive_float(text: str) -> float:
+    """正数解析（`--histogram-tier-reference`）。"""
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"不是数字：{text}") from exc
+    if not (value > 0 and value != float("inf")):
+        raise argparse.ArgumentTypeError("必须是正的有限数")
+    return value
+
+
+def _positive_int(text: str) -> int:
+    """正整数解析（`--histogram-tier-count`）。"""
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"不是整数：{text}") from exc
+    if value < 1:
+        raise argparse.ArgumentTypeError("必须是正整数")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="grading",
@@ -95,8 +117,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="PATH",
         help=(
-            "把代价直方图写成自包含 HTML（内嵌 SVG，可悬停看每箱明细），"
-            "每箱一根柱、三个维度堆叠，下界/末地入口画成虚线。可重复，一次出多份。"
+            "把代价直方图写成自包含 HTML（内嵌 SVG，可悬停看每箱明细）："
+            "三维叠加图（柱子叠放不堆叠）+ 主世界/下界/末地三张独立图，"
+            "每维度画包络线，坐标轴带细档虚线标度；下界/末地当前入口画成粗虚线。"
+            "可重复，一次出多份。"
         ),
     )
     grade.add_argument(
@@ -107,6 +131,25 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "直方图档位密度（默认 4，即每翻倍 4 箱）。"
             "调大档位更多、柱子更细。"
+        ),
+    )
+    grade.add_argument(
+        "--histogram-tier-reference",
+        type=_positive_float,
+        metavar="TU",
+        help=(
+            "直方图细档虚线标度的主世界参考尺上界（第 N 档上界，单位 TU）。"
+            "缺省用冻结基线（156.29），不跟随当前入口成本（否则调模型降难度时"
+            "尺子会跟着缩，看不出物品降档）；只影响直方图，不影响 grade 表的 tier。"
+        ),
+    )
+    grade.add_argument(
+        "--histogram-tier-count",
+        type=_positive_int,
+        metavar="N",
+        help=(
+            "主世界划多少档（作者 N，默认 8）；超过 N 档后按 ×2 自然延伸，"
+            "下界 / 末地物品按成本落进 >N 档。只影响直方图虚线标度。"
         ),
     )
     grade.add_argument(

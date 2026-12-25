@@ -43,7 +43,7 @@ PATH_LIST_CAP = 200
 
 
 def _default_tier_scale(pack: str) -> units.TierScale | None:
-    """从落盘全图求当前维度门锚点；没有落盘图时返回 `None`。"""
+    """取当前冻结基线的主世界参考尺（不依赖落盘图）。"""
     try:
         graph = actionsets.read(actionsets.default_path(pack))
     except (actionsets.ActionsFileMissing, actionsets.ActionsFileError, FileNotFoundError):
@@ -242,7 +242,11 @@ def _run_info(
 def _tier_suffix(cost: float | None, tier_scale: units.TierScale | None) -> str:
     if tier_scale is None or cost is None or cost <= 0:
         return ""
-    return f" / 第 {tier_scale.tier_of(cost)} 档（{tier_scale.band_of(cost)} 级）"
+    suffix = f"第 {tier_scale.tier_of(cost)} 档"
+    band = tier_scale.band_of(cost)
+    if band:
+        suffix += f"（{band} 级）"
+    return f" / {suffix}"
 
 
 def _print_plan_summary(
@@ -563,7 +567,8 @@ def cmd_grade(args: argparse.Namespace) -> int:
 
     与 `plan` 的区别在输入形态：那个一次回答一件，
     这个回答「一张卡整体有多难，哪几件的档位不可信」。
-    定级走维度门锚定的 `tier` / `band`；`score` 只是诊断刻度。
+    定级走主世界参考尺的连续 `tier`（1..N 主世界，>N 自然延伸）；
+    分级 `band` 暂停（恒为空），`score` 只是诊断刻度。
     """
     if getattr(args, "all", False):
         return _grade_all(args)

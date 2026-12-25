@@ -4,7 +4,8 @@
 >
 > **2026-11-24**：档位算法整体待重定，本文的公式只作过渡口径（原待办已归档，现行口径见下条）。
 >
-> **后续决策**：档位改为以维度入口为锚的动态细档与 SABCD 分级，见 [ADR 0030](0030-dimension-anchored-tiers.md)；`score` 仅保留为诊断刻度。
+> **后续决策**：档位改为细档与 SABCD 分级，见 [ADR 0030](0030-dimension-anchored-tiers.md)；
+> 锚点已改为主世界参考尺的连续细档（SABCD 暂停），见 [ADR 0031](0031-overworld-ruler-tiers.md)；`score` 仅保留为诊断刻度。
 
 ## 背景
 

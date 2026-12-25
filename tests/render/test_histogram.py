@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from bingo_grading import histogram
+from bingo_grading import histogram, units
 from bingo_grading.grade import DifficultyRow
 from bingo_grading.plan import Action, ActionSet, Requirement
 
@@ -242,3 +242,109 @@ def test_render_html_without_any_priced_item() -> None:
     meta = histogram.Meta(pack="p", items=2, scored=0, axis="cost")
     page = histogram.render_html([], [], meta)
     assert "2 件算不出" in page
+
+
+# ------------------------------------------------------ 分维度 / 叠加 / 细档标度
+
+
+def _mixed_bins():
+    """两个成本箱：主世界各 1 件；下界与末地只在 `[4, 8)` 那箱。"""
+    dims = {"a": histogram.EARTH, "a2": histogram.EARTH,
+            "b": histogram.NETHER, "c": histogram.END}
+    rows = [
+        _row("a", 0, 4.0),
+        _row("a2", 0, 1.5),
+        _row("b", 0, 4.0),
+        _row("c", 0, 4.0),
+    ]
+    return histogram.build_cost_bins(rows, dims, per_octave=1)
+
+
+def test_tier_marks_are_overworld_ruler_boundaries() -> None:
+    """细档虚线标度列主世界 N 档边界，并自然延伸到 >N 档（没有 SABCD）。"""
+    scale = units.TierScale.from_reference(100.0, 8)
+    marks = histogram.tier_marks(scale, max_cost=800.0)
+    # 第 2 档开始列：100/128、100/64 ... 50、100（第 9 档边界 = 参考尺上界）
+    assert [mark.tier for mark in marks] == list(range(2, 13))
+    assert marks[0].low == pytest.approx(100.0 / 128)
+    assert marks[6].low == pytest.approx(50.0), "第 8 档下界（主世界最后一档）"
+    assert marks[7].low == pytest.approx(100.0), "超过 N 档后继续 ×2"
+    assert marks[-1].low == pytest.approx(800.0), "第 12 档下界"
+    assert all(not hasattr(mark, "band") for mark in marks)
+
+
+def test_overlay_bars_are_overlaid_not_stacked() -> None:
+    """叠加图的柱都从同一基线长出来（叠放），不是堆叠。"""
+    bins = _mixed_bins()
+    meta = histogram.Meta(pack="p", items=4, scored=4, axis="cost", per_octave=1)
+    svg = histogram.render_overlay_svg(bins, [], meta)
+    rects = re.findall(
+        r'<rect class="bar overlay-bar" data-dim="(\w+)" x="([\d.]+)" '
+        r'y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"',
+        svg,
+    )
+    # 主世界 2 根（两箱各 1 件）+ 下界 1 + 末地 1
+    assert len(rects) == 4
+    assert {dim for dim, *_ in rects} == {
+        histogram.EARTH, histogram.NETHER, histogram.END,
+    }
+    baseline = histogram._FOCUS_HEIGHT - histogram._FOCUS_BOTTOM
+    for _, _x, y, _w, height in rects:
+        assert float(y) + float(height) == pytest.approx(baseline, abs=0.3), (
+            "叠加图的柱都从同一基线长出来，不是堆叠"
+        )
+    # 按件数（不归一化）：同一箱里三个维度各 1 件，柱高相同
+    groups: dict[str, dict[str, float]] = {}
+    for dim, x, _y, _w, height in rects:
+        groups.setdefault(x, {})[dim] = float(height)
+    assert len(groups) == 2
+    multi = next(group for group in groups.values() if len(group) == 3)
+    assert multi[histogram.EARTH] == pytest.approx(multi[histogram.NETHER])
+    assert multi[histogram.EARTH] == pytest.approx(multi[histogram.END])
+    assert not re.search(r'font-size="12">[^<]*%', svg), "纵轴网格标签不应带百分号"
+    assert "件" in svg
+
+
+def test_overlay_and_dimension_charts_draw_envelopes_and_tier_ticks() -> None:
+    bins = _mixed_bins()
+    scale = units.TierScale.from_reference(4.0, 2)
+    meta = histogram.Meta(
+        pack="p",
+        items=4,
+        scored=4,
+        axis="cost",
+        per_octave=1,
+        tiers=histogram.tier_marks(scale, max_cost=8.0),
+        tier_note="主世界参考尺",
+    )
+    overlay = histogram.render_overlay_svg(bins, [], meta)
+    assert overlay.count('class="envelope"') == 3, "每个维度一条包络线"
+    assert overlay.count('class="tier-tick"') == 3, "落在图内的细档边界"
+
+    earth = histogram.render_dimension_svg(bins, histogram.EARTH, [], meta)
+    assert earth.count('class="envelope"') == 1
+    assert earth.count('class="tier-tick"') == 3
+    assert earth.count('class="bar"') == 2
+    assert histogram.DIM_COLOR[histogram.NETHER] not in earth
+    assert histogram.DIM_LINE_COLOR[histogram.EARTH] in earth
+
+
+def test_render_html_contains_overlay_and_three_dimension_charts() -> None:
+    bins = _mixed_bins()
+    scale = units.TierScale.from_reference(4.0, 2)
+    meta = histogram.Meta(
+        pack="p",
+        items=4,
+        scored=4,
+        axis="cost",
+        per_octave=1,
+        tiers=histogram.tier_marks(scale, max_cost=8.0),
+        tier_note="细档标度取主世界参考尺",
+    )
+    page = histogram.render_html(bins, [], meta)
+    assert page.count("<svg") == 4, "1 张叠加图 + 3 张分维度图"
+    assert page.count('class="envelope"') == 6, "叠加 3 条 + 每张独立图 1 条"
+    assert "细档标度取主世界参考尺" in page
+    for dim in histogram.DIMENSIONS:
+        assert histogram.DIM_COLOR[dim] in page
+

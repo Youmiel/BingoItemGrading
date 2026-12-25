@@ -359,7 +359,7 @@ def test_cli_scoring_helpers_resolve_units() -> None:
     from bingo_grading import units
     from bingo_grading.cli import common
 
-    scale = units.TierScale.from_gates(100.0, 1000.0)
+    scale = units.TierScale.from_reference(100.0)
     assert isinstance(common._tier(122.884, scale), int)
     assert common._tier(122.884) is None
     assert isinstance(common._score(122.884), int)

@@ -168,11 +168,11 @@ def test_gap_index_preserves_global_and_item_counts() -> None:
     assert row.confidence == "low"
 
 
-def test_row_of_derives_tier_and_band_from_tail_cost_when_scale_given() -> None:
-    """尾部把成本抬过维度门时，细档和分级都跟尾部成本走；没有锚点则留空。"""
+def test_row_of_derives_tier_from_tail_cost_and_leaves_band_empty() -> None:
+    """尾部把成本抬高时细档跟尾部成本走；SABCD 分级暂停，band 恒空。"""
     from bingo_grading import units
 
-    scale = units.TierScale.from_gates(100.0, 1000.0)
+    scale = units.TierScale.from_reference(100.0)
     kwargs = dict(
         item="minecraft:x", cost=10.0, whole_cost=90.0, feasible=True,
         route="make", route_label="", sources=4, uncovered={}, segments=4,
@@ -180,8 +180,9 @@ def test_row_of_derives_tier_and_band_from_tail_cost_when_scale_given() -> None:
     )
     row = grade.row_of(tier_scale=scale, **kwargs)
     assert row.p95_cost_tu is not None and row.p95_cost_tu > 1000.0
-    # 均值 90 本来在 B，尾部 p95 把它抬进 S。
+    # 均值 90 在主世界第 8 档，尾部 p95 把它抬进 >N 档。
     assert row.tier == scale.tier_of(row.p95_cost_tu)
-    assert row.band == "S"
+    assert row.tier > scale.overworld_tiers
+    assert row.band is None
     without_scale = grade.row_of(**kwargs)
     assert without_scale.tier is None and without_scale.band is None

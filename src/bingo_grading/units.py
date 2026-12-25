@@ -29,11 +29,8 @@ TU_PER_BLOCK_RUN = 1.0 / RUN_BLOCKS_PER_TU
 
 # 细档的档距：每上一档成本 ×2。
 TIER_RATIO = 2.0
-# 下界入口以下的细档（主世界梯度）。8 档按 G_N / 2^k 切分：
-# 前 4 档为 D（< G_N/16），接着 2 档为 C（[G_N/16, G_N/4)），后 2 档为 B（[G_N/4, G_N)）。
+# 主世界参考尺上划的档数 N：第 1..N 档覆盖 `[0, reference)`，之后按 ×2 自然延伸。
 OVERWORLD_TIER_COUNT = 8
-# 末地入口以上的细档：4 道切点（2/4/8/16 倍 G_E）分成 5 档，最高档开放到无穷。
-END_TIER_COUNT = 5
 
 # `free_coverage` 三档系数。
 FREE_COVERAGE: dict[str, float] = {"low": 0.2, "medium": 0.5, "high": 0.8}
@@ -75,119 +72,101 @@ class UnitError(ValueError):
 
 
 @dataclass(frozen=True)
-class TierBand:
-    """细档区间：`[low, high)`，以及它合并成的 SABCD 分级。"""
-
-    tier: int
-    band: str
-    low: float
-    high: float
-
-
-@dataclass(frozen=True)
 class TierScale:
-    """由两道维度入口成本锚定的细档表。
+    """以主世界为参考尺的连续细档表。
 
-    维度入口成本由调用方从当前动作图按整次调用口径解出（需求 1 件），
-    本类只负责换算；因此模型修正改变入口成本时，档位边界会跟着变。
+    主世界划 `overworld_tiers` 档（N）：第 1..N 档的边界是 `reference / 2^(N-1) ... reference`，
+    即第 N 档上界是 `reference`；从第 N+1 档起按 ×2 自然向上延伸，不封顶。
+    下界 / 末地没有单独锚点，它们的物品按成本直接落进 >N 档。
 
-    - 主世界（`< nether_gate`）：8 档，按 `nether_gate / 2^k` 切分；
-    - 下界（`[nether_gate, end_gate)`）：按 `nether_gate × 2^k` 切分，
-      不足整倍的一段并到 `end_gate`；
-    - 末地（`>= end_gate`）：从 `end_gate` 起按 ×2 切 5 档，最高档开放。
+    SABCD 五级合并已暂停：`band_of_tier` / `band_of` 恒返回 `None`（先不分级）。
     """
 
-    nether_gate: float
-    end_gate: float
-    entries: tuple[TierBand, ...]
+    reference: float
+    overworld_tiers: int = OVERWORLD_TIER_COUNT
 
-    @property
-    def tier_count(self) -> int:
-        return len(self.entries)
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.reference, (int, float))
+            or isinstance(self.reference, bool)
+            or not math.isfinite(self.reference)
+            or self.reference <= 0
+        ):
+            raise UnitError(f"主世界参考尺必须为正的有限数：{self.reference}")
+        if (
+            not isinstance(self.overworld_tiers, int)
+            or isinstance(self.overworld_tiers, bool)
+            or self.overworld_tiers < 1
+        ):
+            raise UnitError(f"主世界档数必须是正整数：{self.overworld_tiers}")
 
     @classmethod
-    def from_gates(cls, nether_gate: float, end_gate: float) -> "TierScale":
-        for name, value in (("下界", nether_gate), ("末地", end_gate)):
-            if (
-                not isinstance(value, (int, float))
-                or not math.isfinite(value)
-                or value <= 0
-            ):
-                raise UnitError(f"{name}入口成本必须为正的有限数：{value}")
-        if nether_gate >= end_gate:
-            raise UnitError(
-                f"末地入口成本必须高于下界入口：{nether_gate} >= {end_gate}"
-            )
-        entries: list[TierBand] = []
-        previous = 0.0
-        # 主世界：8 档，边界 G_N/128 ... G_N/2，最后一档上界 G_N。
-        for index in range(OVERWORLD_TIER_COUNT):
-            high = (
-                nether_gate
-                if index == OVERWORLD_TIER_COUNT - 1
-                else nether_gate / (TIER_RATIO ** (OVERWORLD_TIER_COUNT - 1 - index))
-            )
-            tier = len(entries) + 1
-            if index < OVERWORLD_TIER_COUNT // 2:
-                band = "D"
-            elif index < 3 * OVERWORLD_TIER_COUNT // 4:
-                band = "C"
-            else:
-                band = "B"
-            entries.append(TierBand(tier, band, previous, high))
-            previous = high
-        # 下界：G_N × 2^k 直到 G_E，最后一档上界就是 G_E。
-        highs: list[float] = []
-        step = nether_gate * TIER_RATIO
-        while step < end_gate:
-            highs.append(step)
-            step *= TIER_RATIO
-        highs.append(end_gate)
-        for high in highs:
-            tier = len(entries) + 1
-            entries.append(TierBand(tier, "A", previous, high))
-            previous = high
-        # 末地：从 G_E 起按 ×2 切 5 档，最高档开放。
-        for index in range(END_TIER_COUNT):
-            high = (
-                end_gate * (TIER_RATIO ** (index + 1))
-                if index < END_TIER_COUNT - 1
-                else math.inf
-            )
-            tier = len(entries) + 1
-            entries.append(TierBand(tier, "S", previous, high))
-            previous = high
-        return cls(
-            nether_gate=float(nether_gate),
-            end_gate=float(end_gate),
-            entries=tuple(entries),
-        )
+    def from_reference(
+        cls, reference: float, overworld_tiers: int = OVERWORLD_TIER_COUNT
+    ) -> "TierScale":
+        return cls(reference=float(reference), overworld_tiers=overworld_tiers)
+
+    @staticmethod
+    def _pow2(exponent: int) -> float:
+        if exponent > 1023:
+            return math.inf
+        if exponent < -1074:
+            return 0.0
+        return 2.0 ** exponent
 
     def tier_of(self, cost: float) -> int:
-        """成本落在第几个细档（从 1 开始）。"""
-        if not isinstance(cost, (int, float)) or not math.isfinite(cost) or cost <= 0:
+        """成本落在第几档（从 1 开始）；超出主世界 N 档后按 ×2 自然延伸。"""
+        if (
+            not isinstance(cost, (int, float))
+            or isinstance(cost, bool)
+            or not math.isfinite(cost)
+            or cost <= 0
+        ):
             raise UnitError(f"代价必须为正：{cost}")
-        for entry in self.entries:
-            if cost < entry.high:
-                return entry.tier
-        return self.entries[-1].tier
+        # 用 frexp 取指数：ratio = m * 2^e，floor(log2) = e - 1，避免 log2 的边界抖动。
+        _mantissa, exponent = math.frexp(cost / self.reference)
+        tier = max(1, self.overworld_tiers + 1 + (exponent - 1))
+        # 与边界的乘法结果对齐，防止浮点误差把恰好落在边界上的成本分错档。
+        while tier > 1 and cost < self.bounds_of_tier(tier)[0]:
+            tier -= 1
+        while self.bounds_of_tier(tier)[1] <= cost:
+            tier += 1
+        return tier
 
-    def band_of_tier(self, tier: int) -> str:
-        """细档号 → SABCD 分级。"""
-        if not 1 <= tier <= len(self.entries):
-            raise UnitError(f"档位越界：{tier} 不在 1–{len(self.entries)}")
-        return self.entries[tier - 1].band
+    def band_of_tier(self, tier: int) -> None:
+        """SABCD 分级暂停（先不分级）：仍接受档号做校验，但恒返回 `None`。"""
+        self.bounds_of_tier(tier)
+        return None
 
-    def band_of(self, cost: float) -> str:
-        """成本 → SABCD 分级。"""
-        return self.band_of_tier(self.tier_of(cost))
+    def band_of(self, cost: float) -> None:
+        """SABCD 分级暂停（先不分级）：恒返回 `None`。"""
+        self.tier_of(cost)
+        return None
 
     def bounds_of_tier(self, tier: int) -> tuple[float, float]:
-        """细档的 `[low, high)` 成本区间；最高档 `high` 为 `inf`。"""
-        if not 1 <= tier <= len(self.entries):
-            raise UnitError(f"档位越界：{tier} 不在 1–{len(self.entries)}")
-        entry = self.entries[tier - 1]
-        return entry.low, entry.high
+        """第 `tier` 档的 `[low, high)` 成本区间；第 1 档下界为 0，高档开放。"""
+        if not isinstance(tier, int) or isinstance(tier, bool) or tier < 1:
+            raise UnitError(f"档位必须是正整数：{tier}")
+        high = self.reference * self._pow2(tier - self.overworld_tiers)
+        low = (
+            0.0
+            if tier == 1
+            else self.reference * self._pow2(tier - self.overworld_tiers - 1)
+        )
+        return low, high
+
+
+# 主世界参考尺的冻结上界（第 OVERWORLD_TIER_COUNT 档上界，TU）。
+# 取 ADR 0030 设计时的下界入口基线值；不再跟随当前入口成本移动——否则入口一降，
+# 整把尺子跟着缩，物品档位不降，「降难度」的效果被抵消。
+OVERWORLD_TIER_REFERENCE = 156.29
+
+
+def baseline_tier_scale() -> TierScale:
+    """冻结基线细档表（主世界参考尺，不随当前入口成本移动）。"""
+    return TierScale.from_reference(
+        OVERWORLD_TIER_REFERENCE, OVERWORLD_TIER_COUNT
+    )
 
 
 def free_coverage(name: str) -> float:

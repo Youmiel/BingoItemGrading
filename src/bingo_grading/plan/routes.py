@@ -99,7 +99,7 @@ class Plan:
     alternatives: tuple[Segment, ...] = ()
     crossovers: tuple[Crossover, ...] = ()
     missing: str = ""
-    # 细档与 SABCD 由调用方按整次口径和当前动作图的维度门锚点填入。
+    # 细档由调用方按整次口径与主世界参考尺填入；SABCD 暂停（band 恒为空）。
     tier: int | None = None
     band: str | None = None
 

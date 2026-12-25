@@ -8,7 +8,8 @@
 所以这里只做三件事，不引入任何新的成本口径：
 
 1. 对每个物品跑一遍既有的自动拼图与求解，取整次成本 `whole_cost_tu`；
-2. 用当前动作图的维度入口成本解出 `units.TierScale`，给出细档 `tier` 与 SABCD `band`；
+2. 按主世界参考尺的 `units.TierScale` 给出细档 `tier`（1..N 主世界，>N 自然延伸）；
+   SABCD 分级暂停，`band` 暂为 `None`；
 3. 把「这条结果有多可信」显式写出来（缺口、来源条数、曲线段数），并汇总成一张卡的总体量。
 
 诊断用的 `score` 仍由 `bingo_grading.units.score_from_cost` 给出（0–30 连续刻度），
@@ -304,7 +305,7 @@ class DifficultyRow:
     item: str
     # 诊断用的连续成本刻度：`max(cost_score, tail_score)`。
     score: int | None
-    # 细档（1 起）；图里解不出维度门锚点时为空。
+    # 细档（1 起；主世界 1..N，>N 自然延伸）。
     tier: int | None
     cost_tu: float | None
     whole_cost_tu: float | None
@@ -321,7 +322,7 @@ class DifficultyRow:
     # 诊断用两维分数：`cost_score` 只看平均成本，`tail_score` 只看 p95。
     cost_score: int | None = None
     tail_score: int | None = None
-    # SABCD 分级；与细档同源。
+    # SABCD 分级已暂停（先不分级），恒为空。
     band: str | None = None
     notes: tuple[str, ...] = ()
 
@@ -438,7 +439,7 @@ def row_of(
     `variance` 是同一个方案的**成本方差**（由 `best_whole_cost` 同步累加）。
     它只用来算并列的 `p95_cost_tu` 与 `tail_score`，不影响两个维度各自的定义：
     `cost_score` 只看均值、`tail_score` 只看 p95，最终 `score = max(两者)`。
-    `tier_scale` 由调用方从当前动作图给出；尾部更大时 `tier` / `band` 按 p95 算。
+    `tier_scale` 由调用方给出（主世界参考尺）；尾部更大时 `tier` 按 p95 算。
     """
     gaps = uncovered if isinstance(uncovered, GapCounts) else GapCounts.of(uncovered)
     own = gaps.by_item.get(item, 0)
@@ -473,7 +474,7 @@ def row_of(
         else max(cost_score, cost_score if tail_score is None else tail_score)
     )
     # `tier` 跟难度成本同源：尾部把成本抬上去时，档位按 p95 算。
-    # 细档与 SABCD 由调用方从当前动作图解出的维度门锚点决定。
+    # 细档按主世界参考尺取（SABCD 分级暂停，band 恒为空）。
     tier_cost = whole_cost
     if tail_score is not None and cost_score is not None and tail_score > cost_score:
         tier_cost = p95

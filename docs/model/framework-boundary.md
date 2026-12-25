@@ -85,7 +85,7 @@
 | 来源索引 | `sources/constants.py`（类别词汇表、族映射、产物版本号） |
 | 动作图 | `sources/actions/common.py`（递归上限、序列化器、节点型来源表）、`sources/constructs.py`（能力名与构造表） |
 | 求解 | `plan/actions.py`（`once` / `per_use` 词汇表）、各模块内部阈值 |
-| 评分 | `units.py`（TU 定义、维度门锚定细档、`FREE_COVERAGE` / `VARIANCE_PENALTY`）与 `tiering.py`（从动作图求维度门锚点） |
+| 评分 | `units.py`（TU 定义、主世界参考尺连续细档、SABCD 暂停、`FREE_COVERAGE` / `VARIANCE_PENALTY`）与 `tiering.py`（主世界参考尺冻结基线；`gate_costs_from_curves` 仍求当前入口成本，供门槛线用） |
 
 **头部还有一项 `missing_prereqs`**：动作的前置指向一个「图上没有任何产出」的物品。这类动作会被
 `tiers` 判成 `no_rule` 后**静默丢弃**，所以构建时单独记账，`bg doctor` 的 `actions` 检查非空即报红。
